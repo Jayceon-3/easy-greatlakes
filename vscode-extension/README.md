@@ -1,8 +1,9 @@
 # Great Lakes (Local Prototype)
 
-Version 0.4.1 provides five commands:
+Version 0.4.1 provides six commands:
 
 - **Great Lakes: Configure**: review the WSL environment and edit shared resource/project defaults through the CLI configuration saver.
+- **Great Lakes: Show Job Status**: refresh the managed job status and view its node, timing and saved resource configuration.
 - **Great Lakes: Open gl-compute Project**: open the existing host and saved directory without invoking the CLI or changing SSH settings.
 - **Great Lakes: Release Resources** queries the managed job, confirms its JobID/node, then runs `stop --job-id` in WSL and reports release status.
 - **Great Lakes: Stop Waiting for Connect**: clear the local pending operation without stopping the CLI terminal or cancelling any Slurm job.
@@ -126,6 +127,16 @@ In 0.3.0 the existing Connect command consumes the editor selection as described
 4. After confirmation, the CLI receives all six resource flags plus `--prepare-ssh --json`. Existing-job reuse also passes `--expected-job-id ID`; the CLI checks this identity under its state lock. If that job ended or changed after confirmation, the command fails without submitting a replacement. The project opens only after ready allocation and SSH verification.
 
 The WSL identity/repository are fixed across editing, validation, lookup and connection. Changes apply only to this invocation and never rewrite JSON defaults. New commands were not added. Install `easy-greatlakes-0.3.3.vsix` locally in Windows VS Code and reload the initiating window when ready. Local tests cover parameter transfer through the launcher, confirmation/cancellation, configuration conflicts, returning to editing, query failures and stale JobIDs. Real cluster authentication and the VS Code UI require manual verification.
+
+## Show Job Status and status bar in 0.3.1
+
+Run **Great Lakes: Show Job Status** or click the **GL** item on the left side of the status bar. The command calls `status --json` in the configured WSL environment, using the same managed state scope as Connect and Release. No remote project path is required. Password/Okta prompts, when needed, remain in the Great Lakes Status terminal. It does not submit/cancel jobs, edit SSH configuration or open a remote window.
+
+The details dialog and status bar tooltip show JobID, queue state, node, elapsed time, time limit, remaining time, reason and saved requested resources, plus the query timestamp and WSL environment. Requested resources are the submission snapshot, not live resource utilization. Pending, no-managed-job, not-in-queue, rejected and unresolved submissions are displayed separately. If a query fails, status becomes **Unknown**, retaining the previous successful snapshot and timestamp as stale information; failure is never interpreted as job completion.
+
+The bar initially says **Not checked**. There are no startup SSH calls, timers or automatic polling. Refresh manually; the displayed remaining time belongs to the last snapshot and is not a live countdown. Connect's status lookup and final result, and Release's lookup/final result, update the bar without additional queries. A Connect result alone has no timing details; refresh to obtain them. A release request is not displayed as released until the CLI confirms it. Each window has its own in-memory snapshot, so CLI changes or changes made in another window require refresh. Restarting the window resets the snapshot.
+
+Status shares the extension's Connect/Release operation guard. Repeated queries do not run in parallel. Changing the WSL distribution, user or repository invalidates cached status; late results for the old environment and results after disposal cannot repopulate the bar. Local tests cover startup behavior, rendering, failures, coalescing, invalidation, lifecycle and command registration. Real VS Code rendering and cluster authentication remain a user-side integration check.
 
 ## Shared project path and CLI window opening in 0.3.2
 

@@ -31,6 +31,7 @@ Great Lakes 登录节点：gl-login
 
 Install `vscode-extension/easy-greatlakes-0.4.1.vsix` locally in Windows VS Code via **Extensions → … → Install from VSIX…**. It can be used from a WSL workspace window, while its UI-side code runs locally. Run **Great Lakes: Configure** to review your WSL environment and save shared CLI/extension defaults.
 
+- **Great Lakes: Show Job Status** manually queries the managed allocation and displays job, node, timing and saved resources. Click the GL status bar item to refresh and view details.
 - **Great Lakes: Release Resources** queries the managed job, confirms its JobID/node, then runs `stop --job-id` in WSL and reports release status.
 - **Great Lakes: Stop Waiting for Connect** clears a stuck local wait without cancelling jobs.
 - **Great Lakes: Open gl-compute Project** only opens the configured host and remote directory.
