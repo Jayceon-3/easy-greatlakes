@@ -1,10 +1,14 @@
 import { prepareComputeSsh } from './compute-ssh.js';
 import { updateComputeHost } from './ssh-config.js';
 import { stop } from './stop.js';
-import { connect, readConnectConfig } from './connect.js';
+import { connect } from './connect.js';
 import { parseArgs } from 'node:util';
 import { queryStatus, validateOptions } from './status.js';
 import { queryManagedStatus } from './managed-status.js';
+import { readProjectPath, openProject } from './open.js';
+import { loadConfiguration, resolveConnectConfig, resolveProjectPath, inspectConfiguration } from './config.js';
+import { configure } from './configure.js';
+import { stdin } from 'node:process';
 
 const HELP = `Great Lakes development tool (run in local WSL, Node.js >= 20)
 
@@ -15,6 +19,11 @@ Usage:
                  [--memory 24G] [--time HH:MM:SS] [--dry-run]
                  [--retry-unsubmitted EXACT_REQUEST_NAME]
                  [--reuse-managed]
+                 [--expected-job-id ID]
+                 [--open] [--project-path /remote/project]
+  gl-dev open [--project-path /remote/project] [--config gl-dev.config.json] [--json] [--dry-run]
+  gl-dev config [--config PATH] [--json]
+  gl-dev configure [--config PATH] [--show] [--json]
   gl-dev stop [--job-id EXPECTED_ID] [--no-wait] [--json]
               [--poll-interval 15] [--wait-timeout 120] [--state-dir PATH]
   gl-dev status [JobID] [--host gl-login] [--json] [--timeout 120]
@@ -32,6 +41,9 @@ Query the current user's Slurm queue using existing SSH settings and normal Okta
 --timeout limits each SSH operation in seconds, including authentication (default: 120).
 connect displays requested resources, submits/reuses a managed job, waits for its node, and updates gl-compute HostName.
 Resource precedence: built-in defaults < --config file < command-line resource flags.
+Config file selection: explicit --config > ~/.config/easy-greatlakes/config.json > ./gl-dev.config.json.
+If neither implicit config exists, interactive connect opens Configure, saves user defaults, then continues.
+Non-interactive/JSON connect requires configuration first: run gl-dev configure in a terminal.
 --dry-run prints validated resources and exits without SSH or job/state changes.
 --retry-unsubmitted NAME confirms that an unresolved request was never submitted.
 It checks the queue first, then backs up the old record before retrying if absent.
@@ -39,7 +51,10 @@ Resource overrides apply only to this invocation; the configuration file is not 
 --reuse-managed prefers the saved resources of a valid managed job or unresolved request.
 It cannot be combined with resource overrides or --dry-run; defaults apply if a new allocation is needed.
 --prepare-ssh authenticates the compute node in the current terminal before Remote SSH opens.
-The SSH update uses --ssh-config or ~/.ssh/config, with validation and a backup. VS Code is not opened yet.
+The SSH update uses --ssh-config or ~/.ssh/config, with validation and a backup.
+--open includes --prepare-ssh and requests a new VS Code window after verification.
+open only opens the current gl-compute target; it does not query, submit or cancel jobs.
+Project path precedence: --project-path > projectPath in --config JSON.
 stop cancels only the saved managed job, after checking its ID, name, and remote owner.
 status without a JobID inspects the saved managed job; explicit JobIDs must be ordinary integers.
 Managed status also displays saved requested resources, not live allocated resources.
@@ -47,14 +62,19 @@ stop and status do not modify SSH settings.
 Ctrl+C stops waiting and retains the job. Use gl-dev stop to release the managed allocation.
 Exit codes: 0 = command succeeded (check released/ready fields); 1 = operation failed; 2 = invalid arguments; 130 = interrupted.`;
 
-export function main(argv, { query = queryStatus, managedQuery = queryManagedStatus, runConnect = connect, runStop = stop, updateSsh = updateComputeHost, prepareSsh = prepareComputeSsh, out = console.log, err = console.error } = {}) {
-  let values, positionals;
+export function main(argv, { query = queryStatus, managedQuery = queryManagedStatus, runConnect = connect, runStop = stop, updateSsh = updateComputeHost, prepareSsh = prepareComputeSsh, openWindow = openProject, runConfigure = configure, loadConfig = loadConfiguration, interactive = Boolean(stdin.isTTY), out = console.log, err = console.error } = {}) {
+  let values, positionals, tokens;
   try {
-    ({ values, positionals } = parseArgs({
+    ({ values, positionals, tokens } = parseArgs({
       args: argv,
+      tokens: true,
       allowPositionals: true,
       options: {
-        config: { type: 'string', default: 'gl-dev.config.json' },
+        config: { type: 'string' },
+        show: { type: 'boolean', default: false },
+        snapshot: { type: 'boolean', default: false },
+        'apply-file': { type: 'string' },
+        'validate-file': { type: 'string' },
         account: { type: 'string' },
         partition: { type: 'string' },
         gpus: { type: 'string' },
@@ -64,10 +84,13 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
         'dry-run': { type: 'boolean', default: false },
         'retry-unsubmitted': { type: 'string' },
         'reuse-managed': { type: 'boolean', default: false },
+        'expected-job-id': { type: 'string' },
         'no-wait': { type: 'boolean', default: false },
         'poll-interval': { type: 'string' },
         'wait-timeout': { type: 'string' },
         'prepare-ssh': { type: 'boolean', default: false },
+        open: { type: 'boolean', default: false },
+        'project-path': { type: 'string' },
         'skip-ssh-update': { type: 'boolean', default: false },
         'job-id': { type: 'string' },
         'state-dir': { type: 'string' },
@@ -82,18 +105,47 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
       out(HELP);
       return 0;
     }
+    if (values.open && (positionals[0] !== 'connect' || values['skip-ssh-update'])) throw new Error('--open requires connect with SSH updates enabled.');
+    if (values.show && positionals[0] !== 'configure') throw new Error('--show is only supported by configure.');
+    if ((values.snapshot || values['apply-file'] !== undefined || values['validate-file'] !== undefined) && positionals[0] !== 'configure') throw new Error('Configuration machine options require configure.');
+    if (values['project-path'] !== undefined && !['connect', 'open'].includes(positionals[0])) throw new Error('--project-path requires connect or open.');
     if (values['prepare-ssh'] && (positionals[0] !== 'connect' || values['skip-ssh-update'])) throw new Error('--prepare-ssh requires connect with SSH updates enabled.');
     if (values['skip-ssh-update'] && positionals[0] !== 'connect') throw new Error('--skip-ssh-update is only supported by connect.');
     if (values['job-id'] && positionals[0] !== 'stop') throw new Error('--job-id is only supported by stop.');
     const resourceKeys = ['account', 'partition', 'gpus', 'cpus', 'memory', 'time'];
+    if (values['expected-job-id'] !== undefined && (positionals[0] !== 'connect' || !/^[1-9]\d*$/.test(values['expected-job-id']))) {
+      throw new Error('--expected-job-id requires connect and a positive JobID.');
+    }
     if (values['reuse-managed'] && (positionals[0] !== 'connect' || values['dry-run'] || resourceKeys.some(key => values[key] !== undefined))) {
       throw new Error('--reuse-managed requires connect without resource overrides or --dry-run.');
     }
     if (values['retry-unsubmitted'] !== undefined && (positionals[0] !== 'connect' || !/^gldev-[a-f0-9]{24}$/.test(values['retry-unsubmitted']))) {
       throw new Error('--retry-unsubmitted requires connect and an exact gldev request name.');
     }
-    if (positionals[0] !== 'connect' && (values['dry-run'] || resourceKeys.some(key => values[key] !== undefined))) {
+    if ((values['dry-run'] && !['connect', 'open'].includes(positionals[0])) || (positionals[0] !== 'connect' && resourceKeys.some(key => values[key] !== undefined))) {
       throw new Error('Resource overrides and --dry-run are only supported by connect.');
+    }
+    if (positionals[0] === 'configure') {
+      if (positionals.length !== 1) throw new Error('Usage: gl-dev configure [--show] [--config PATH] [--json].');
+      if (tokens.some(token => token.kind === 'option' && !['config', 'show', 'json', 'snapshot', 'apply-file', 'validate-file'].includes(token.name))) {
+        throw new Error('Configure accepts only --show, --config and --json.');
+      }
+      if ([values.show, values.snapshot, values['apply-file'] !== undefined, values['validate-file'] !== undefined].filter(Boolean).length > 1) throw new Error('Choose one configure operation.');
+      if ((values.snapshot || values['apply-file'] !== undefined || values['validate-file'] !== undefined) && !values.json) throw new Error('Configuration machine operations require --json.');
+      return finishConfigure({ configPath: values.config, show: values.show, ...(values.snapshot ? { snapshot: true } : {}), ...(values['apply-file'] !== undefined ? { applyFile: values['apply-file'] } : {}), ...(values['validate-file'] !== undefined ? { validateFile: values['validate-file'] } : {}) }, values.json, { runConfigure, out, err });
+    }
+    if (positionals[0] === 'config') {
+      if (positionals.length !== 1) throw new Error('Usage: gl-dev config [--config PATH] [--json].');
+      const result = inspectConfiguration({ configPath: values.config });
+      out(values.json ? JSON.stringify(result, null, 2) : `Configuration source: ${result.source.kind}\nPath: ${result.source.path ?? 'built-in defaults'}\n${JSON.stringify(result.config, null, 2)}`);
+      return 0;
+    }
+    if (positionals[0] === 'open') {
+      if (positionals.length !== 1) throw new Error('Usage: gl-dev open [--project-path PATH].');
+      const projectPath = readProjectPath(values.config, values['project-path']);
+      if (values['dry-run']) { out(JSON.stringify({ projectPath }, null, 2)); return 0; }
+      if (!projectPath) throw new Error('Set projectPath in the config JSON or pass --project-path /remote/project.');
+      return finishOpen({ projectPath }, values.json, { openWindow, out, err });
     }
     if (positionals[0] === 'stop') {
       if (positionals.length !== 1) throw new Error('Usage: gl-dev stop [options].');
@@ -117,25 +169,38 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
           overrides[key] = Number(values[key]);
         } else overrides[key] = values[key];
       }
-      const config = readConnectConfig(values.config, overrides);
       validateOptions({ jobId: '1', host: values.host, timeout: Number(values.timeout) });
       const pollInterval = Number(values['poll-interval'] ?? '30');
       const waitTimeout = Number(values['wait-timeout'] ?? '1800');
       if (!Number.isInteger(pollInterval) || pollInterval < 15 || pollInterval > 300) throw new Error('Poll interval must be 15 to 300 seconds.');
       if (!Number.isInteger(waitTimeout) || waitTimeout < 0 || waitTimeout > 86400) throw new Error('Wait timeout must be 0 to 86400 seconds.');
-      const summary = `Account: ${config.account}\nPartition: ${config.partition}\nGPUs: ${config.gpus}\nCPUs: ${config.cpus}\nCPU memory: ${config.memory}\nTime limit: ${config.time}`;
-      if (values['dry-run']) {
-        out(values.json ? JSON.stringify(config, null, 2)
-          : summary);
-        return 0;
+      // Reject invalid invocation values before first-use configuration can save.
+      resolveConnectConfig({ account: 'validation' }, overrides);
+      if (values['project-path'] !== undefined) resolveProjectPath({}, values['project-path']);
+      const read = () => loadConfig({ configPath: values.config });
+      const loaded = read();
+      const proceed = current => {
+        const config = resolveConnectConfig(current.values, overrides);
+        const projectPath = values.open || values['project-path'] !== undefined ? resolveProjectPath(current.values, values['project-path']) : undefined;
+        if (values.open && !values['dry-run'] && !projectPath) throw new Error('Set projectPath in the config JSON or pass --project-path before connecting with --open.');
+        const summary = `Account: ${config.account}\nPartition: ${config.partition}\nGPUs: ${config.gpus}\nCPUs: ${config.cpus}\nCPU memory: ${config.memory}\nTime limit: ${config.time}`;
+        if (values['dry-run']) {
+          out(values.json ? JSON.stringify(config, null, 2) : summary);
+          return 0;
+        }
+        err(values['reuse-managed'] ? 'Checking for an existing managed job before using default resources...' : `Requested resources:\n${summary}`);
+        return finishManaged('connect', {
+          retryUnsubmitted: values['retry-unsubmitted'],
+          reuseManaged: values['reuse-managed'],
+          expectedJobId: values['expected-job-id'],
+          config, prepareSsh: values['prepare-ssh'] || values.open, open: values.open, projectPath, skipSshUpdate: values['skip-ssh-update'], host: values.host, timeout: Number(values.timeout), sshConfig: values['ssh-config'],
+          noWait: values['no-wait'], stateDir: values['state-dir'], pollInterval, waitTimeout,
+        }, values.json, { run: runConnect, updateSsh, prepareSsh, openWindow, out, err });
+      };
+      if (loaded.source.kind === 'defaults' && !values['dry-run']) {
+        return firstRunConnect({ json: values.json, interactive }, { runConfigure, read, proceed, out, err });
       }
-      err(values['reuse-managed'] ? 'Checking for an existing managed job before using default resources...' : `Requested resources:\n${summary}`);
-      return finishManaged('connect', {
-        retryUnsubmitted: values['retry-unsubmitted'],
-        reuseManaged: values['reuse-managed'],
-        config, prepareSsh: values['prepare-ssh'], skipSshUpdate: values['skip-ssh-update'], host: values.host, timeout: Number(values.timeout), sshConfig: values['ssh-config'],
-        noWait: values['no-wait'], stateDir: values['state-dir'], pollInterval, waitTimeout,
-      }, values.json, { run: runConnect, updateSsh, prepareSsh, out, err });
+      return proceed(loaded);
     }
     if (positionals[0] === 'status' && positionals.length === 1) {
       validateOptions({ jobId: '1', host: values.host, timeout: Number(values.timeout) });
@@ -168,6 +233,44 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
   }
 }
 
+async function firstRunConnect({ json, interactive }, { runConfigure, read, proceed, out, err }) {
+  const report = (code, message) => err(json ? JSON.stringify({ error: { code, message } }) : `Connect setup failed: ${message}`);
+  if (json || !interactive) {
+    report('CONFIGURATION_REQUIRED', 'No user or repository configuration was found. Run node bin/gl-dev.js configure in an interactive WSL terminal, then retry connect.');
+    return 1;
+  }
+  try {
+    err('No user or repository configuration was found. Set your defaults before connecting. Saving writes ~/.config/easy-greatlakes/config.json, then this connection continues. Connection flags apply only to this invocation.');
+    const saved = await runConfigure({}, { print: err });
+    if (!saved.saved) {
+      out('Connect cancelled; no configuration was saved and no connection was started.');
+      return 0;
+    }
+    err(`Configuration saved: ${saved.path}${saved.backupPath ? `\nBackup: ${saved.backupPath}` : ''}`);
+    const loaded = read();
+    if (loaded.source.kind === 'defaults') throw new Error('The saved configuration could not be loaded. Run configure --show before retrying connect.');
+    return await proceed(loaded);
+  } catch (error) {
+    report(error.code ?? 'CONFIGURE_FAILED', error.message);
+    return error.code === 'INTERRUPTED' ? 130 : 1;
+  }
+}
+
+async function finishConfigure(options, json, { runConfigure, out, err }) {
+  try {
+    const result = await runConfigure(options, { print: err });
+    if (json) out(JSON.stringify(result, null, 2));
+    else if (options.show) out(`Configuration source: ${result.source.kind}\nPath: ${result.source.path ?? 'built-in defaults'}\nDefault save destination: ${result.savePath}\n${JSON.stringify(result.config, null, 2)}`);
+    else if (result.saved) out(`Configuration saved: ${result.path}${result.backupPath ? `\nBackup: ${result.backupPath}` : ''}`);
+    else out('Configuration cancelled; no changes saved.');
+    return 0;
+  } catch (error) {
+    if (json) err(JSON.stringify({ error: { code: error.code ?? 'CONFIGURE_FAILED', message: error.message } }));
+    else err(`Configure failed: ${error.message}`);
+    return error.code === 'INTERRUPTED' ? 130 : 1;
+  }
+}
+
 function printStatus(result, out) {
   out(`Job ID: ${result.jobId ?? '—'}\nState: ${result.state}\nNode: ${result.node ?? '—'}`);
   if (result.jobName) out(`Managed job: ${result.jobName}`);
@@ -182,7 +285,19 @@ function printStatus(result, out) {
   }
 }
 
-async function finishManaged(action, options, json, { run, updateSsh, prepareSsh, out, err }) {
+async function finishOpen(options, json, { openWindow, out, err }) {
+  try {
+    const result = await openWindow(options);
+    out(json ? JSON.stringify(result, null, 2) : `VS Code window requested: ${options.projectPath}`);
+    return 0;
+  } catch (error) {
+    if (json) err(JSON.stringify({ error: { code: error.code ?? 'VSCODE_OPEN_FAILED', message: error.message } }));
+    else err(`Open failed: ${error.message}`);
+    return 1;
+  }
+}
+
+async function finishManaged(action, options, json, { run, updateSsh, prepareSsh, openWindow, out, err }) {
   const controller = new AbortController();
   const interrupt = () => controller.abort();
   process.once('SIGINT', interrupt);
@@ -208,12 +323,22 @@ async function finishManaged(action, options, json, { run, updateSsh, prepareSsh
         throw error;
       }
     }
+    if (action === 'connect' && result.ready && options.open) {
+      if (controller.signal.aborted) throw new Error(`Interrupted. Job ${result.jobId} is retained; no window was requested.`);
+      try { result.window = await openWindow({ projectPath: options.projectPath }); }
+      catch (error) {
+        error.code = 'VSCODE_OPEN_FAILED';
+        error.message = `Job ${result.jobId} remains allocated on ${result.node}. SSH is prepared, but opening VS Code failed: ${error.message} Retry gl-dev open; do not resubmit the allocation.`;
+        throw error;
+      }
+    }
     if (json) out(JSON.stringify(result, null, 2));
     else if (action === 'status') printStatus(result, out);
     else {
       out(`Job ID: ${result.jobId}\nState: ${result.state}\nNode: ${result.node ?? '—'}`);
       if (action === 'stop') out(result.released ? 'No managed allocation remains in the queue.' : 'Cancellation requested; release is not confirmed yet. Rerun stop to verify.');
       else out(result.ready ? (options.skipSshUpdate ? 'Allocation ready. SSH update skipped.' : 'Allocation ready. gl-compute updated; connect with Remote SSH.') : 'Allocation pending. Rerun connect to resume waiting.');
+      if (result.window) out(`VS Code window requested: ${options.projectPath}`);
     }
     return 0;
   } catch (error) {

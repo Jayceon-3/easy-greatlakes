@@ -5,8 +5,16 @@ function validateProjectPath(value) {
   return undefined;
 }
 
-async function getProjectPath(vscode) {
+async function getProjectPath(vscode, { loadProjectPath } = {}) {
   const settings = vscode.workspace.getConfiguration('greatLakes');
+  if (loadProjectPath) {
+    const shared = await loadProjectPath();
+    if (shared !== null && shared !== undefined) {
+      const invalid = validateProjectPath(shared);
+      if (invalid) throw new Error(`projectPath in the effective CLI configuration: ${invalid}`);
+      return shared;
+    }
+  }
   let projectPath = settings.get('projectPath', '');
   if (!projectPath) {
     projectPath = await vscode.window.showInputBox({
@@ -37,13 +45,13 @@ async function openProjectWindow(vscode, output, projectPath) {
 }
 
 
-function createOpenProject(vscode, output) {
+function createOpenProject(vscode, output, { loadProjectPath } = {}) {
   return async function openProject() {
     try {
       if (!vscode.extensions.getExtension('ms-vscode-remote.remote-ssh')) {
         throw new Error('Install and enable Remote - SSH in local VS Code, then retry.');
       }
-      const projectPath = await getProjectPath(vscode);
+      const projectPath = await getProjectPath(vscode, { loadProjectPath });
       if (projectPath === undefined) return;
       await openProjectWindow(vscode, output, projectPath);
     } catch (error) {

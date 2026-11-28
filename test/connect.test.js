@@ -167,7 +167,7 @@ test('generated submission command quotes shell arguments and preserves defaults
 
 test('CLI connect supports JSON and sends progress to stderr', async () => {
   const stdout = [], stderr = [];
-  const code = await main(['connect', '--json', '--no-wait'], {
+  const code = await main(['connect', '--config', 'gl-dev.config.json', '--json', '--no-wait'], {
     out: line => stdout.push(line), err: line => stderr.push(line),
     runConnect: async (options, { progress }) => {
       assert.equal(options.config.time, '03:00:00');
@@ -383,5 +383,18 @@ test('CLI reuse-managed forwards preference and rejects conflicting flags', asyn
   }), 0);
   for (const argv of [['status', '--reuse-managed'], ['connect', '--reuse-managed', '--dry-run'], ['connect', '--reuse-managed', '--gpus', '2']]) {
     assert.equal(await main(argv, { runConnect: () => assert.fail('must not connect'), err: () => {} }), 2);
+  }
+});
+
+test('expected JobID prevents allocation when the confirmed job disappears or changes', async t => {
+  const { options, state } = fixture(t);
+  await assert.rejects(connect({ ...options, expectedJobId: '12345' }, {
+    remote: () => assert.fail('no state must not submit'),
+  }), { code: 'MANAGED_JOB_CHANGED' });
+  await connect(options, { remote: (_o, cmd) => cmd === 'true' ? { body: '' } : cmd.includes('sbatch') ? { body: '12345' } : queue(state()) });
+  for (const expectedJobId of ['12345', '99999']) {
+    await assert.rejects(connect({ ...options, expectedJobId }, {
+      remote: (_o, cmd) => { assert.ok(cmd.includes('squeue')); return { body: '' }; },
+    }), { code: 'MANAGED_JOB_CHANGED' });
   }
 });

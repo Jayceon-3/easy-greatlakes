@@ -1,7 +1,8 @@
 # Great Lakes (Local Prototype)
 
-Version 0.2.5 provides four commands:
+Version 0.4.1 provides five commands:
 
+- **Great Lakes: Configure**: review the WSL environment and edit shared resource/project defaults through the CLI configuration saver.
 - **Great Lakes: Open gl-compute Project**: open the existing host and saved directory without invoking the CLI or changing SSH settings.
 - **Great Lakes: Release Resources** queries the managed job, confirms its JobID/node, then runs `stop --job-id` in WSL and reports release status.
 - **Great Lakes: Stop Waiting for Connect**: clear the local pending operation without stopping the CLI terminal or cancelling any Slurm job.
@@ -9,7 +10,7 @@ Version 0.2.5 provides four commands:
 
 ## Installation and settings
 
-Install `easy-greatlakes-0.2.5.vsix` locally in Windows VS Code using **Extensions → … → Install from VSIX…**. Install/enable Remote - SSH locally as well. Commands can be invoked from a WSL workspace window: the extension itself runs on the local UI side.
+Install `easy-greatlakes-0.4.1.vsix` locally in Windows VS Code using **Extensions → … → Install from VSIX…**. Install/enable Remote - SSH locally as well. Commands can be invoked from a WSL workspace window: the extension itself runs on the local UI side.
 
 Keep the working `remote.SSH.path` and `remote.SSH.configFile` settings and Windows → WSL wrapper. The extension does not generate or change those settings. In the Windows file picker, this repository is available at `\\wsl.localhost\Ubuntu-22.04\home\jason\easy-greatlakes`.
 
@@ -103,8 +104,63 @@ The CLI now also accepts `node bin/gl-dev.js status --json` without a JobID to i
 
 ## Prefer the current allocation in 0.2.5
 
-**Connect and Open Project** now calls `connect --json --prepare-ssh --reuse-managed`. The CLI checks the managed job under its existing state lock and uses its saved resources when the job is valid. This supports allocations created with custom CLI flags even when the repository defaults differ. Existing pending jobs are retained and waited on; running jobs have SSH prepared and verified before the project opens. A healthy shared SSH connection can be reused during preparation without fresh authentication.
+In version 0.2.5, **Connect and Open Project** called `connect --json --prepare-ssh --reuse-managed`. Version 0.3.0 replaces that implicit preference with explicit resource selection and confirmation. The CLI checks the managed job under its existing state lock and uses its saved resources when the job is valid. This supports allocations created with custom CLI flags even when the repository defaults differ. Existing pending jobs are retained and waited on; running jobs have SSH prepared and verified before the project opens. A healthy shared SSH connection can be reused during preparation without fresh authentication.
 
 If there is no valid allocation, the CLI uses the configured defaults for a new request, subject to its existing recently-invisible-job and unresolved-submission safeguards. A definite rejection also permits a new request with defaults. Unresolved requests recover using their saved configuration and the remote receipt protocol. Failed queries, invalid saved resources and jobs that are stopping never trigger a new allocation. This command does not cancel jobs, resize them or extend their runtime. The original Open command remains unchanged.
 
 Install the 0.2.5 VSIX locally in Windows VS Code and reload the initiating window when ready. Tests simulate custom-allocation reuse, pending jobs, absent/ended allocations and query failures; actual Windows/WSL/Remote SSH validation remains a user-side check.
+
+## Resource editor implementation
+
+`resource-editor.cjs` provides `loadDefaultResources` and `editResourceConfig` for the planned single Connect entry point. Defaults come from this checkout's CLI via `connect --dry-run --json` in the configured WSL environment. The bridge supports a configuration action with resource JSON validation; successful reads do not reveal the terminal, and failed reads expose its diagnostics. No SSH authentication, Slurm submission or persistent configuration writes are involved.
+
+The Quick Pick editor starts with Connect selected and lists GPU count, CPU cores, CPU memory, runtime, account and partition. Each field opens a prefilled input; cancelling an input preserves edits and returns to the list. Cancelling the list returns no selection. Restore defaults reloads the CLI configuration and discards edits. The WSL distribution, user and repository are fixed for the editing session. The result contains `config`, `defaults` and `modified`, with no resource allocation side effects. Input feedback validates syntax only; CLI validation remains authoritative for eventual connection.
+
+In 0.3.0 the existing Connect command consumes the editor selection as described below. There is no separate custom-connect command. Editor behavior and the real CLI dry-run launcher are covered by local tests; the picker still requires verification in a real VS Code window.
+
+## Single Connect resource flow in 0.3.0
+
+1. Run **Connect and Open Project**. After resolving the project directory, a resource editor loads the CLI defaults. Leave them unchanged or edit any of the six fields. Restore defaults reloads the JSON configuration. Closing the summary cancels without submitting resources.
+2. Choose Connect. The CLI validates all six selected values with `connect --dry-run --json`, then managed status is queried. Query/validation failures stop the operation. An unresolved submission also stops with its recovery message rather than requesting another allocation.
+3. With no active job, a modal lists the requested resources and asks for confirmation. With a matching job, it confirms reuse. With different resources, it shows the differences and offers **Connect Existing Job** or **Back to Resources**. Returning preserves edits; closing the modal cancels. Reuse does not resize or extend the allocation. Releasing a job remains a separate explicit action.
+4. After confirmation, the CLI receives all six resource flags plus `--prepare-ssh --json`. Existing-job reuse also passes `--expected-job-id ID`; the CLI checks this identity under its state lock. If that job ended or changed after confirmation, the command fails without submitting a replacement. The project opens only after ready allocation and SSH verification.
+
+The WSL identity/repository are fixed across editing, validation, lookup and connection. Changes apply only to this invocation and never rewrite JSON defaults. New commands were not added. Install `easy-greatlakes-0.3.3.vsix` locally in Windows VS Code and reload the initiating window when ready. Local tests cover parameter transfer through the launcher, confirmation/cancellation, configuration conflicts, returning to editing, query failures and stale JobIDs. Real cluster authentication and the VS Code UI require manual verification.
+
+## Shared project path and CLI window opening in 0.3.2
+
+Set `projectPath` in the repository's `gl-dev.config.json` to share the remote directory between CLI and extension. Both extension Open and Connect read it through the local-only `open --dry-run --json` bridge before opening. If absent/empty, the existing `greatLakes.projectPath` setting and first-use prompt remain available. A malformed JSON/path reports an error rather than silently opening another directory. Read failures do not mark the allocation status unknown, because this preview does not contact Slurm.
+
+CLI equivalents are `connect --open [--project-path PATH]` and `open [--project-path PATH]`. The former includes compute SSH preparation; the latter only requests a new window for the current target. `--project-path` temporarily overrides JSON. If no shared JSON path is set, CLI callers must supply it explicitly. Install `easy-greatlakes-0.3.3.vsix` for shared-path behavior; the CLI additions use the repository sources directly. Local tests exercise launcher arguments and URI encoding without opening real windows or modifying live jobs. Real WSL-to-Windows VS Code launching remains to be verified manually.
+
+## Unified configuration lookup in 0.3.3
+
+Configuration and project-path previews now use the CLI's unified loader. With no explicit config file, the WSL user's `~/.config/easy-greatlakes/config.json` takes precedence over the checkout's `gl-dev.config.json`; only one file is selected, then built-in defaults fill missing resource fields. If no user file exists, repository behavior is unchanged. The resource editor and Open/Connect paths consequently share the same source as terminal commands. A missing shared project path still permits the existing `greatLakes.projectPath` setting/prompt fallback. Restore defaults reloads the effective source, not necessarily the repository JSON.
+
+Use `node bin/gl-dev.js config --json` in the same WSL identity/repository to inspect `source` and effective values. Configuration reads do not create personal config files, modify SSH or change job-state scopes. Configuration save APIs back both the terminal CLI wizard and the extension Configure command described below. Tests run in isolated homes and repositories and verify precedence, legacy fallback, CLI/extension agreement, backups, permissions and failed-save preservation.
+
+## Configure defaults from the terminal
+
+The repository CLI provides `node bin/gl-dev.js configure` and read-only `configure --show [--json]`. Interactive editing saves to the WSL user config after explicit confirmation; it does not change repository defaults unless `--config` explicitly targets that file. After saving, the existing resource/project previews pick up the user defaults on the next invocation. Cancelling the wizard does not persist edits. The CLI command uses the checkout directly; the extension Configure UI requires the 0.4.0 VSIX.
+
+## Configure in 0.4.0
+
+Run **Great Lakes: Configure** from the command palette. First review/edit the WSL distribution, local WSL username and absolute CLI checkout path. Continue to load the CLI configuration and edit the six resource fields and optional remote project directory. Input boxes start with the values returned by the CLI; no second set of resource defaults is maintained in the extension. Reload saved defaults re-reads them. Input cancellation returns to the editor with previous edits preserved; closing the editor cancels all unsaved changes.
+
+Choose **Save default configuration** to validate through the CLI. A modal shows the WSL environment, configuration source, user-config destination and complete values. **Back to Editing** retains edits; closing the modal saves nothing. **Save Defaults** invokes the same atomic saver as terminal `configure`. The destination is `~/.config/easy-greatlakes/config.json` in the selected WSL user's home, even when initial values came from the repository. The repository file is unchanged. Changed WSL startup settings are persisted to local VS Code User settings only after that save succeeds. If updating those settings fails, the error explicitly reports that defaults were already saved.
+
+On the next Connect, the resource editor starts with these saved values. Edits made in Connect still apply only to that connection. Open/Connect also use the shared project path. Saving defaults does not resize, cancel or replace a current job. Configure sends no SSH/Slurm requests, creates no SSH wrapper/configuration, and performs only local path/value validation. It requires an existing CLI checkout with Node.js and working Windows WSL file-share access. No setup prompt runs at extension startup.
+
+The bridge invokes CLI `configure --snapshot --json`, `--validate-file INPUT --json` and `--apply-file INPUT --json`. Private JSON payload files carry configuration and the original destination revision. The CLI checks this revision under its save lock, refusing to overwrite intervening edits; reload or rerun Configure after that error. Existing contents are backed up and replacement is atomic. Successful local operations leave the terminal hidden; failures expose its diagnostics. A timeout or lost result after Save may mean the save completed: inspect `node bin/gl-dev.js configure --show --json` in the selected WSL environment before retrying. Save is never automatically retried.
+
+To verify, save a different GPU count/runtime/project path, check `configure --show --json` from WSL, and reopen Configure/Connect to confirm matching defaults. Then edit and cancel; the file should remain unchanged. Test concurrent edits by leaving Configure open while changing/saving the user file from CLI: the stale extension save must fail. The automated suite covers these persistence boundaries and executes the actual CLI launcher in isolated homes; actual Windows/WSL UI validation remains manual.
+
+## Automatic first-use configuration in 0.4.1
+
+**Connect and Open Project** first reads `configure --snapshot --json` in the selected WSL environment. This detects missing configuration without requiring a valid account or contacting SSH. When both user and repository config are absent, Connect opens the same Configure defaults editor before folder prompts, resource selection or job queries. The environment remains fixed for this connection; use standalone Configure to change the WSL distribution/user/checkout.
+
+Choose **Save default configuration**, review the values and destination, then **Save Defaults**. The existing CLI saver writes the WSL user config. Connect re-reads the saved user file, resolves its project path (with the legacy setting/prompt fallback), and opens the usual connection resource editor. The ordinary validation, existing-job checks and explicit connection confirmation still apply. Saving defaults alone does not submit resources. Cancelling the resource editor after saving retains those defaults for next time.
+
+Existing user or repository configurations skip automatic setup. A malformed/unreadable file reports an error and is never treated as a missing file. Closing the setup editor/confirmation or a failed save stops Connect before job queries. Stop Waiting during setup prevents late input from starting a save or proceeding to connection. If saving was already started, it may finish; inspect CLI configuration before retrying. Open-only, Status and Release do not launch Configure, and no setup/cluster checks run on activation.
+
+Install `easy-greatlakes-0.4.1.vsix` locally and reload the initiating window. Local tests simulate first-use saving, cancellation, existing configurations, failures, fixed WSL settings, re-reading the saved user file and late confirmations after Stop Waiting. No real cluster jobs are submitted or cancelled during these tests; actual Windows UI verification remains manual.

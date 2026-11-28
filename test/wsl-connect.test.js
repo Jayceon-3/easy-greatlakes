@@ -6,8 +6,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const require = createRequire(import.meta.url);
-const { buildRequest, prepareRequest, runWslConnect: realRunWslConnect, createConnectProject } = require('../vscode-extension/wsl-connect.cjs');
+const { buildRequest, prepareRequest, runWslConnect: realRunWslConnect, createConnectProject: realCreateConnectProject } = require('../vscode-extension/wsl-connect.cjs');
 const runWslConnect = (vscode, settings, output, options) => realRunWslConnect(vscode, settings, output, { prepare: async () => {}, ...options });
+const createConnectProject = (vscode, output, options) => realCreateConnectProject(vscode, output, { ensureConfiguration: async () => ({ config: {} }), selectResources: async () => ({ config: { account: 'example', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' } }), ...options });
 const settings = { get: (_key, fallback) => fallback };
 const ready = { host: 'gl-login', jobId: '12345', state: 'RUNNING', ready: true, node: 'gl1504', sshConfigUpdate: { node: 'gl1504', changed: true }, computeSsh: { ready: true, node: 'gl1504' } };
 function gui() {
@@ -313,4 +314,72 @@ test('exit status accepts surrounding whitespace and reports malformed contents'
     if (rawExit) assert.equal((await pending).ready, true);
     else await assert.rejects(pending, /Invalid CLI exit status ""/);
   }
+});
+
+test('Configure bridge stages payload as literal JSON and accepts local configuration results', async () => {
+  const revision = 'sha256-' + 'a'.repeat(64);
+  const config = { account: 'example', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00', projectPath: "/home/remote/a 'quote; $(literal)" };
+  const payload = { config, revision };
+  for (const action of ['configure-read', 'configure-check', 'configure-save']) {
+    const request = buildRequest(settings, 'abcd-1234', { action, payload: action === 'configure-read' ? undefined : payload });
+    assert.doesNotMatch(request.script, /--prepare-ssh|--reuse-managed|scancel|Press Enter/);
+    assert.doesNotMatch(request.script, /\$\(literal\)/);
+    const staged = [];
+    await prepareRequest(request, { mkdir: async () => {}, writeFile: async (...args) => staged.push(args) });
+    if (action !== 'configure-read') {
+      assert.equal(staged[0][0], request.directory + '\\payload.json');
+      assert.deepEqual(JSON.parse(staged[0][1]), payload);
+      assert.equal(staged[0][2].mode, 0o600);
+    }
+    const result = action === 'configure-read'
+      ? { config: { ...config, account: '' }, source: { kind: 'defaults', path: null }, savePath: '/home/local/config.json', revision }
+      : action === 'configure-check' ? { config, savePath: '/home/local/config.json', revision } : { saved: true, config, path: '/home/local/config.json' };
+    const g = gui(); let shown = 0; g.terminal.show = () => shown++;
+    assert.deepEqual(await runWslConnect(g.vscode, settings, g.output, { platform: 'win32', request, files: {
+      readFile: async path => path.endsWith('\\exit') ? '0' : JSON.stringify(result), rm: async () => {},
+    } }), result);
+    assert.equal(shown, 0, 'successful local configuration operations stay hidden');
+  }
+});
+
+test('Configure launcher executes the actual CLI snapshot/check/save with an isolated home', async t => {
+  const files = await import('node:fs/promises');
+  const root = mkdtempSync(join(tmpdir(), 'gl-setup-bridge-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repository = join(root, 'repo'); const home = join(root, 'home');
+  mkdirSync(repository); mkdirSync(home); mkdirSync(join(repository, 'bin'));
+  writeFileSync(join(repository, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(repository, 'bin/gl-dev.js'), `import ${JSON.stringify(new URL('../bin/gl-dev.js', import.meta.url).href)};`);
+  const environment = { get: (key, fallback) => key === 'wslRepositoryPath' ? repository : fallback };
+  async function invoke(action, payload) {
+    const request = buildRequest(environment, undefined, { action, payload });
+    const directory = request.scriptPath.slice(0, -'/run.sh'.length);
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const localPath = path => directory + path.slice(request.directory.length).replaceAll('\\', '/');
+    await prepareRequest(request, { mkdir: (path, options) => files.mkdir(localPath(path), options), writeFile: (path, content, options) => files.writeFile(localPath(path), content, options) });
+    const child = spawnSync('/bin/bash', [request.scriptPath], { stdio: ['inherit', 'pipe', 'pipe'], timeout: 5000, env: { ...process.env, HOME: home } });
+    assert.equal(child.status, 0, child.stderr?.toString());
+    return JSON.parse(readFileSync(`${directory}/result.json`, 'utf8'));
+  }
+  const snapshot = await invoke('configure-read');
+  assert.equal(snapshot.config.account, '');
+  assert.equal(snapshot.config.gpus, 1);
+  assert.equal(snapshot.source.kind, 'defaults');
+  const payload = { revision: snapshot.revision, config: { ...snapshot.config, account: 'new_class', gpus: 2, projectPath: "/home/remote/quote ' $(literal)" } };
+  const checked = await invoke('configure-check', payload);
+  assert.equal(checked.config.gpus, 2);
+  assert.equal((await files.readdir(home)).length, 0, 'validation must not create user files');
+  const saved = await invoke('configure-save', { ...payload, config: checked.config });
+  assert.equal(saved.saved, true);
+  assert.equal(saved.path, snapshot.savePath);
+  assert.deepEqual(JSON.parse(readFileSync(saved.path, 'utf8')), checked.config);
+  assert.equal((await invoke('configure-read')).source.kind, 'user');
+});
+
+test('Configure save timeout reports uncertain save outcome without retrying', async () => {
+  const g = gui();
+  await assert.rejects(runWslConnect(g.vscode, settings, g.output, {
+    platform: 'win32', action: 'configure-save', payload: { config: {}, revision: 'sha256-' + 'a'.repeat(64) }, maxWaitMs: 0,
+  }), /Saving may already have completed.*configure --show/);
+  assert.equal(g.calls.terminals.length, 1);
 });

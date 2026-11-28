@@ -5,12 +5,15 @@ const { validateProjectPath } = require('./open-project.cjs');
 
 function quote(value) { return "'" + String(value).replaceAll("'", "'\"'\"'") + "'"; }
 
-function buildRequest(settings, id = randomUUID(), { action = 'connect', expectedJobId } = {}) {
-  if (!['connect', 'status', 'stop'].includes(action)) throw new Error('Invalid CLI action.');
+function buildRequest(settings, id = randomUUID(), { action = 'connect', expectedJobId, resources, payload } = {}) {
+  if (!['connect', 'status', 'stop', 'config', 'project', 'configure-read', 'configure-check', 'configure-save'].includes(action)) throw new Error('Invalid CLI action.');
   if (action === 'stop' && !/^[1-9]\d*$/.test(expectedJobId ?? '')) throw new Error('Release requires an explicit JobID.');
-  const label = action === 'connect' ? 'Connect' : action === 'stop' ? 'Release' : 'Status';
-  const command = action === 'connect' ? 'connect --json --prepare-ssh --reuse-managed'
-    : action === 'stop' ? `stop --json --job-id ${quote(expectedJobId)}` : 'status --json';
+  if (expectedJobId !== undefined && !/^[1-9]\d*$/.test(expectedJobId)) throw new Error('Invalid expected JobID.');
+  if (resources !== undefined && !['connect', 'config'].includes(action)) throw new Error('Resource parameters require connect or config.');
+  const resourceFlags = resources === undefined ? '' : Object.entries(require('./resource-editor.cjs').validateResourceConfig(resources))
+    .map(([key, value]) => ` --${key} ${quote(String(value))}`).join('');
+  const localPreview = ['config', 'project'].includes(action) || action.startsWith('configure-');
+  const label = action === 'connect' ? 'Connect' : action === 'stop' ? 'Release' : localPreview ? 'Configuration' : 'Status';
   const distribution = settings.get('wslDistribution', 'Ubuntu-22.04');
   const user = settings.get('wslUser', 'jason');
   const repository = settings.get('wslRepositoryPath', '/home/jason/easy-greatlakes');
@@ -20,6 +23,9 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
   if (!/^[a-f0-9-]+$/.test(id)) throw new Error('Invalid request ID.');
   const directory = `/tmp/gl-dev-extension-${id}`;
   const windowsDirectory = `\\\\wsl.localhost\\${distribution}\\tmp\\gl-dev-extension-${id}`;
+  if (['configure-check', 'configure-save'].includes(action) && !payload) throw new Error('Configuration payload required.');
+  const command = action === 'connect' ? `connect --json --prepare-ssh${resources === undefined ? ' --reuse-managed' : resourceFlags}${expectedJobId ? ` --expected-job-id ${quote(expectedJobId)}` : ''}`
+    : action === 'stop' ? `stop --json --job-id ${quote(expectedJobId)}` : action === 'config' ? `connect --dry-run --json${resourceFlags}` : action === 'project' ? 'open --dry-run --json' : action === 'configure-read' ? 'configure --snapshot --json' : action === 'configure-check' ? `configure --validate-file ${quote(`${directory}/payload.json`)} --json` : action === 'configure-save' ? `configure --apply-file ${quote(`${directory}/payload.json`)} --json` : 'status --json';
   const script = [
     'umask 077',
     `mkdir -p -m 700 -- ${quote(directory)} || exit 1`,
@@ -35,7 +41,7 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
     `  mv -- ${quote(`${directory}/exit.tmp`)} ${quote(`${directory}/exit`)}`,
     '  if [ "$gl_status" -ne 0 ]; then',
     `    printf "\\nGreat Lakes ${label} failed (exit %s). Review the terminal output above.\\n" "$gl_status" >&2`,
-    '    if [ -t 0 ]; then read -r -p "Press Enter to close this terminal... " gl_unused || :; fi',
+    ...(localPreview ? [] : ['    if [ -t 0 ]; then read -r -p "Press Enter to close this terminal... " gl_unused || :; fi']),
     '  fi',
     '}',
     'trap gl_finalize EXIT',
@@ -48,22 +54,26 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
     '  exit "$?"',
     'fi',
   ].join('\n');
-  return { action, expectedJobId, label, directory: windowsDirectory, scriptPath: `${directory}/run.sh`, distribution, user, repository, script };
+  return { action, expectedJobId, label, payload, directory: windowsDirectory, scriptPath: `${directory}/run.sh`, distribution, user, repository, script };
 }
 
 async function prepareRequest(request, files = fs) {
   // Stage literal UTF-8 bytes: do not pass multi-line shell code through Windows argv.
   await files.mkdir(request.directory, { mode: 0o700 });
+  if (request.payload) await files.writeFile(win32.join(request.directory, 'payload.json'), JSON.stringify(request.payload), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
   await files.writeFile(win32.join(request.directory, 'run.sh'), request.script, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
 }
 
 async function runWslConnect(vscode, settings, output, {
-  action = 'connect', expectedJobId, platform = process.platform, files = fs, request = buildRequest(settings, undefined, { action, expectedJobId }), pollMs = 750, signal, ioTimeoutMs = 10000, maxWaitMs = 40 * 60 * 1000, prepare = prepareRequest,
+  action = 'connect', expectedJobId, resources, payload, platform = process.platform, files = fs, request = buildRequest(settings, undefined, { action, expectedJobId, resources, payload }), pollMs = 750, signal, ioTimeoutMs = 10000, maxWaitMs = 40 * 60 * 1000, prepare = prepareRequest,
 } = {}) {
   const label = request.label ?? 'Connect';
+  const configurationAction = ['config', 'project'].includes(request.action) || request.action?.startsWith('configure-');
   const interruptionNote = request.action === 'stop'
     ? 'Cancellation may already have been sent; check job status before retrying.'
-    : 'No cancellation was sent. Any submitted job is retained.';
+    : request.action === 'configure-save'
+      ? 'Saving may already have completed. Inspect configure --show before editing again; no automatic retry is performed.'
+      : configurationAction ? 'No SSH or job operations were requested.' : 'No cancellation was sent. Any submitted job is retained.';
   if (signal?.aborted) throw new Error(`${label} monitoring cancelled.`);
   if (platform !== 'win32') throw new Error(`${label} must run in the Windows local extension host. Install this extension locally, not in WSL.`);
   output.appendLine(`Running WSL ${label.toLowerCase()}: ${request.distribution}, user ${request.user}, repository ${request.repository}`);
@@ -72,7 +82,7 @@ async function runWslConnect(vscode, settings, output, {
   } catch (error) {
     throw new Error(`Could not stage the WSL launcher at ${request.directory}: ${error.message}. Check the WSL distribution/user and Windows WSL file-share access.`);
   }
-  if (signal?.aborted) throw new Error('Connect monitoring cancelled before terminal startup.');
+  if (signal?.aborted) throw new Error(`${label} monitoring cancelled before terminal startup.`);
   output.appendLine(`Launcher file: ${request.scriptPath}`);
   // An actual VS Code terminal gives SSH a controlling TTY for password/Okta prompts.
   // stdout carries only JSON to a private per-request file; stderr stays visible.
@@ -81,7 +91,8 @@ async function runWslConnect(vscode, settings, output, {
     shellArgs: ['--distribution', request.distribution, '--user', request.user, '--exec', 'bash', '-i', request.scriptPath],
     isTransient: true,
   });
-  terminal.show(true);
+  // Configuration reads cannot prompt for SSH credentials; keep them unobtrusive.
+  if (!['config', 'project'].includes(request.action) && !request.action?.startsWith('configure-')) terminal.show(true);
   return new Promise((resolve, reject) => {
     let settled = false, busy = false, closed = false;
     let timer;
@@ -107,7 +118,7 @@ async function runWslConnect(vscode, settings, output, {
     }
     async function poll() {
       if (settled || busy) return;
-      if (Date.now() - started >= maxWaitMs) { finish(new Error(`${label} monitoring timed out. Inspect the CLI terminal and job state before retrying.`)); return; }
+      if (Date.now() - started >= maxWaitMs) { finish(new Error(`${label} monitoring timed out. Inspect the CLI terminal before retrying. ${interruptionNote}`)); return; }
       busy = true;
       try {
         const rawExit = await boundedRead(win32.join(request.directory, 'exit'));
@@ -115,7 +126,10 @@ async function runWslConnect(vscode, settings, output, {
         if (settled) return;
         if (!/^\d+$/.test(exit)) throw new Error(`Invalid CLI exit status ${JSON.stringify(rawExit)}. Inspect ${request.directory} and the retained Great Lakes ${label} terminal.`);
         if (Number(exit) === 130 || Number(exit) === 143) throw new Error(`${label} was interrupted. ${interruptionNote} No remote window was opened.`);
-        if (Number(exit) !== 0) throw new Error(`WSL ${label.toLowerCase()} exited with code ${exit}. Check the Great Lakes ${label} terminal and job status before retrying.`);
+        if (Number(exit) !== 0) {
+          if (['config', 'project'].includes(request.action) || request.action?.startsWith('configure-')) terminal.show(true);
+          throw new Error(`WSL ${label.toLowerCase()} exited with code ${exit}. Check the Great Lakes ${label} terminal${configurationAction ? ' for the configuration error' : ' and job status before retrying'}.`);
+        }
         const text = await boundedRead(win32.join(request.directory, 'result.json'));
         if (settled) return;
         const result = JSON.parse(text);
@@ -125,7 +139,7 @@ async function runWslConnect(vscode, settings, output, {
         finish(null, result);
       } catch (error) {
         if (error.code !== 'ENOENT') finish(error);
-        else if (closed || terminal.exitStatus) finish(new Error(`WSL terminal exited without a complete result (terminal exit code: ${terminal.exitStatus?.code ?? 'unknown'}). Launcher: ${request.scriptPath}. Check the terminal output and CLI state before retrying.`));
+        else if (closed || terminal.exitStatus) finish(new Error(`WSL terminal exited without a complete result (terminal exit code: ${terminal.exitStatus?.code ?? 'unknown'}). Launcher: ${request.scriptPath}. Check the terminal output before retrying. ${interruptionNote}`));
       } finally { busy = false; if (closed && !settled) poll(); }
     }
     subscription = vscode.window.onDidCloseTerminal(endedTerminal => {
@@ -142,6 +156,26 @@ async function runWslConnect(vscode, settings, output, {
 }
 
 function validateResult(result, action, expectedJobId) {
+  if (action.startsWith('configure-')) {
+    if (!result || typeof result.config !== 'object' || !result.config || Array.isArray(result.config)) throw new Error('Invalid configuration result.');
+    if (action === 'configure-read') {
+      if (!result.source || !['explicit', 'user', 'repository', 'defaults'].includes(result.source.kind) || !/^sha256-[a-f0-9]{64}$/.test(result.revision ?? '') || validateProjectPath(result.savePath)) throw new Error('Invalid configuration snapshot.');
+    } else {
+      require('./resource-editor.cjs').validateResourceConfig(result.config);
+      if (result.config.projectPath !== undefined && validateProjectPath(result.config.projectPath)) throw new Error('Invalid saved project path.');
+      if (action === 'configure-save' ? result.saved !== true || validateProjectPath(result.path) : validateProjectPath(result.savePath)) throw new Error('Invalid configuration save/validation result.');
+    }
+    return;
+  }
+
+  if (action === 'project') {
+    if (!result || (result.projectPath !== null && validateProjectPath(result.projectPath))) throw new Error('Invalid CLI project path result.');
+    return;
+  }
+  if (action === 'config') {
+    require('./resource-editor.cjs').validateResourceConfig(result);
+    return;
+  }
   if (!result || result.host !== 'gl-login' || typeof result.state !== 'string') throw new Error('Invalid CLI result or unexpected login host.');
   const validId = /^[1-9]\d*$/.test(result.jobId ?? '');
   if (action === 'status') {
@@ -150,6 +184,7 @@ function validateResult(result, action, expectedJobId) {
     if (result.jobId !== expectedJobId || typeof result.released !== 'boolean' || (result.released ? result.state !== 'NOT_IN_QUEUE' : result.cancellationRequested !== true)) throw new Error('Invalid CLI release result or mismatched JobID.');
   } else {
     if (typeof result.ready !== 'boolean' || !validId) throw new Error('Invalid CLI connect result.');
+    if (expectedJobId && result.jobId !== expectedJobId) throw new Error('The connected job differs from the confirmed JobID.');
     if (result.ready && (!result.sshConfigUpdate || result.sshConfigUpdate.node !== result.node || !/^gl\d+$/.test(result.node) || !result.computeSsh?.ready || result.computeSsh.node !== result.node)) {
       throw new Error('CLI did not confirm a valid allocation, SSH update and reusable authenticated compute connection. No remote window will be opened.');
     }
@@ -165,7 +200,7 @@ function waitForOperation(task, signal) {
   });
 }
 
-function createConnectProject(vscode, output, { bridge = runWslConnect } = {}) {
+function createConnectProject(vscode, output, { bridge = runWslConnect, selectResources = require('./connect-resources.cjs').selectConnectionResources, loadProjectPath, configure, ensureConfiguration = require('./configure.cjs').ensureConnectionConfiguration } = {}) {
   let running = false;
   let controller;
   const run = async () => {
@@ -179,11 +214,22 @@ function createConnectProject(vscode, output, { bridge = runWslConnect } = {}) {
     controller = operation;
     try {
       if (!vscode.extensions.getExtension('ms-vscode-remote.remote-ssh')) throw new Error('Install and enable Remote - SSH locally.');
-      // Prompt before allocating resources, so dismissing the project prompt is a no-op.
+      const configuration = vscode.workspace.getConfiguration('greatLakes');
+      const snapshot = Object.fromEntries(['wslDistribution', 'wslUser', 'wslRepositoryPath'].map(key => [key, configuration.get(key)]));
+      const settings = { get: (key, fallback) => snapshot[key] ?? fallback };
+      const current = await waitForOperation(ensureConfiguration(vscode, settings, output, { bridge, configure, signal: operation.signal }), operation.signal);
+      if (!current || operation.signal.aborted) return;
+      // First-use setup must finish before resolving a folder or querying jobs.
       const { getProjectPath, openProjectWindow } = require('./open-project.cjs');
-      const projectPath = await waitForOperation(getProjectPath(vscode), operation.signal);
-      if (projectPath === undefined) return;
-      const result = await waitForOperation(bridge(vscode, vscode.workspace.getConfiguration('greatLakes'), output, { signal: operation.signal }), operation.signal);
+      const projectPath = await waitForOperation(getProjectPath(vscode, {
+        loadProjectPath: loadProjectPath ?? (async () => current.config.projectPath === '' ? null : current.config.projectPath ?? null),
+      }), operation.signal);
+      if (projectPath === undefined || operation.signal.aborted) return;
+      const selection = await waitForOperation(selectResources(vscode, settings, output, { bridge, signal: operation.signal }), operation.signal);
+      if (!selection || operation.signal.aborted) return;
+      const result = await waitForOperation(bridge(vscode, settings, output, {
+        action: 'connect', resources: selection.config, expectedJobId: selection.expectedJobId, signal: operation.signal,
+      }), operation.signal);
       if (operation.signal.aborted) return;
       output.appendLine(`Job ${result.jobId}: ${result.state}; node ${result.node ?? 'not allocated'}`);
       if (!result.ready) {
