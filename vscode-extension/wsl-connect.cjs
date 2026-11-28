@@ -25,7 +25,7 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
   const windowsDirectory = `\\\\wsl.localhost\\${distribution}\\tmp\\gl-dev-extension-${id}`;
   if (['configure-check', 'configure-save'].includes(action) && !payload) throw new Error('Configuration payload required.');
   const command = action === 'connect' ? `connect --json --prepare-ssh${resources === undefined ? ' --reuse-managed' : resourceFlags}${expectedJobId ? ` --expected-job-id ${quote(expectedJobId)}` : ''}`
-    : action === 'stop' ? `stop --json --job-id ${quote(expectedJobId)}` : action === 'config' ? `connect --dry-run --json${resourceFlags}` : action === 'project' ? 'open --dry-run --json' : action === 'configure-read' ? 'configure --snapshot --json' : action === 'configure-check' ? `configure --validate-file ${quote(`${directory}/payload.json`)} --json` : action === 'configure-save' ? `configure --apply-file ${quote(`${directory}/payload.json`)} --json` : 'status --json';
+    : action === 'stop' ? `stop --json --job-id ${quote(expectedJobId)} --exit-ssh` : action === 'config' ? `connect --dry-run --json${resourceFlags}` : action === 'project' ? 'open --dry-run --json' : action === 'configure-read' ? 'configure --snapshot --json' : action === 'configure-check' ? `configure --validate-file ${quote(`${directory}/payload.json`)} --json` : action === 'configure-save' ? `configure --apply-file ${quote(`${directory}/payload.json`)} --json` : 'status --json';
   const script = [
     'umask 077',
     `mkdir -p -m 700 -- ${quote(directory)} || exit 1`,
@@ -182,6 +182,17 @@ function validateResult(result, action, expectedJobId) {
     if (typeof result.found !== 'boolean' || (result.found ? !validId || !/^gldev-[a-f0-9]{24}$/.test(result.jobName ?? '') : result.jobId !== null && !validId)) throw new Error('Invalid CLI managed status result.');
   } else if (action === 'stop') {
     if (result.jobId !== expectedJobId || typeof result.released !== 'boolean' || (result.released ? result.state !== 'NOT_IN_QUEUE' : result.cancellationRequested !== true)) throw new Error('Invalid CLI release result or mismatched JobID.');
+    if (result.sshCleanup !== undefined) {
+      const cleanup = result.sshCleanup;
+      if (!result.released || !cleanup || typeof cleanup.complete !== 'boolean' || !Array.isArray(cleanup.connections) ||
+          cleanup.connections.length !== 2 || !['gl-compute', 'gl-login'].every((host, index) => {
+            const connection = cleanup.connections[index];
+            return connection?.host === host && ['EXIT_REQUESTED', 'NOT_RUNNING', 'FAILED'].includes(connection.state) &&
+              (connection.message === undefined || typeof connection.message === 'string');
+          }) || cleanup.complete !== cleanup.connections.every(connection => connection.state !== 'FAILED')) {
+        throw new Error('Invalid CLI SSH cleanup result.');
+      }
+    }
   } else {
     if (typeof result.ready !== 'boolean' || !validId) throw new Error('Invalid CLI connect result.');
     if (expectedJobId && result.jobId !== expectedJobId) throw new Error('The connected job differs from the confirmed JobID.');

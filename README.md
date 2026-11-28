@@ -243,9 +243,13 @@ By default, stop checks every 15 seconds for up to 120 seconds after requesting 
 node bin/gl-dev.js stop --json
 node bin/gl-dev.js stop --no-wait
 node bin/gl-dev.js stop --poll-interval 30 --wait-timeout 300
+# Also exit the compute and login SSH masters after confirmed release:
+node bin/gl-dev.js stop --exit-ssh
 ```
 
 A successful command can return `released: false` if the job remains in the queue after `--no-wait` or the wait limit. `cancellationRequested: true` means the request was sent, not that resources have been released. Rerun stop to check again. Query errors, cancellation failures, lost responses, and Ctrl+C preserve saved state. Connect refuses to reuse a job marked as stopping while it remains in the queue.
+
+The extension's **Release Resources** command enables `--exit-ssh`. After confirming the managed job has left the queue, stop runs `ssh -O exit gl-compute`, then `ssh -O exit` for the login host (normally `gl-login`), using the same SSH configuration. All sessions sharing those masters disconnect. The state lock remains held until cleanup finishes, preventing a concurrent Connect in the same state scope from establishing a replacement connection during cleanup. Missing or refused control sockets are skipped; no socket files are deleted. Each exit request has a five-second timeout. Cleanup failures are reported separately in `sshCleanup` and the extension notification while `released` remains true. Unconfirmed releases, unresolved submissions and missing managed state do not close connections. Ordinary CLI stop leaves connections open unless `--exit-ssh` is supplied.
 
 Connect and stop share a lock. If connect is currently polling, press Ctrl+C in that terminal first; then run stop. Closing VS Code or the CLI does not automatically release resources. A crash may leave a PID marker; the next command safely recovers it after confirming the owner has exited.
 

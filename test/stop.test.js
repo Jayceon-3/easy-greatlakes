@@ -209,3 +209,97 @@ test('CLI stop uses the saved scope without requiring a config file and supports
   assert.equal(JSON.parse(out[0]).released, true);
   assert.deepEqual(err, ['Target: 12345']);
 });
+
+test('SSH exit happens only after confirmed release, while Connect is still locked out', async t => {
+  const f = await fixture(t);
+  let cancelled = false, cleanupCalls = 0;
+  const blocked = [];
+  const cleanup = { complete: true, connections: [{ host: 'gl-login', state: 'EXIT_REQUESTED' }] };
+  const result = await stop({ ...f.options, exitSsh: true }, {
+    remote: (_o, cmd) => {
+      if (cmd.startsWith('scancel')) { cancelled = true; return { body: '' }; }
+      return { body: cancelled ? '' : f.row() };
+    },
+    closeSsh: options => {
+      cleanupCalls++;
+      assert.equal(cancelled, true);
+      assert.equal(f.hasState(), false);
+      assert.equal(options.host, 'gl-login');
+      blocked.push(assert.rejects(connect(f.options), /Another connect or stop/));
+      return cleanup;
+    },
+  });
+  await Promise.all(blocked);
+  assert.equal(cleanupCalls, 1);
+  assert.equal(result.released, true);
+  assert.deepEqual(result.sshCleanup, cleanup);
+});
+
+test('release of an already absent saved job also exits SSH when requested', async t => {
+  const f = await fixture(t);
+  f.write({ ...f.state(), createdAt: 0 });
+  let cleaned = false;
+  const result = await stop({ ...f.options, exitSsh: true }, {
+    remote: (_o, cmd) => { assert.doesNotMatch(cmd, /scancel/); return { body: '' }; },
+    closeSsh: () => { cleaned = true; return { complete: true, connections: [] }; },
+  });
+  assert.equal(cleaned, true);
+  assert.equal(result.cancelled, false);
+  assert.equal(result.released, true);
+});
+
+test('unconfirmed cancellation and query/cancel errors never exit SSH', async t => {
+  for (const failure of ['pending', 'query', 'cancel']) {
+    const f = await fixture(t);
+    const action = stop({ ...f.options, exitSsh: true }, {
+      remote: (_o, cmd) => {
+        if (failure === 'query') throw new Error('query failed');
+        if (cmd.startsWith('scancel')) {
+          if (failure === 'cancel') throw new Error('cancel failed');
+          return { body: '' };
+        }
+        return { body: f.row('COMPLETING') };
+      },
+      closeSsh: () => assert.fail('must retain SSH while release is unconfirmed'),
+    });
+    if (failure === 'pending') assert.equal((await action).released, false);
+    else await assert.rejects(action);
+    assert.equal(f.hasState(), true);
+  }
+});
+
+test('missing managed state never exits unrelated SSH connections', async t => {
+  const f = await fixture(t, 'none');
+  const result = await stop({ ...f.options, exitSsh: true }, {
+    closeSsh: () => assert.fail('no confirmed managed job'),
+  });
+  assert.equal(result.state, 'NO_MANAGED_JOB');
+  assert.equal(result.sshCleanup, undefined);
+});
+
+test('partial SSH cleanup does not turn confirmed release into cancellation failure', async t => {
+  const f = await fixture(t);
+  f.write({ ...f.state(), createdAt: 0 });
+  const cleanup = { complete: false, connections: [{ host: 'gl-login', state: 'FAILED', message: 'timeout' }] };
+  const result = await stop({ ...f.options, exitSsh: true }, {
+    remote: () => ({ body: '' }), closeSsh: () => cleanup,
+  });
+  assert.equal(result.released, true);
+  assert.deepEqual(result.sshCleanup, cleanup);
+  assert.equal(f.hasState(), false);
+});
+
+test('CLI --exit-ssh is restricted to stop and forwarded with its SSH scope', async () => {
+  const out = [], err = [];
+  assert.equal(await main(['stop', '--exit-ssh', '--ssh-config', '/tmp/custom config', '--json'], {
+    runStop: async options => {
+      assert.equal(options.exitSsh, true);
+      assert.equal(options.sshConfig, '/tmp/custom config');
+      return { host: 'gl-login', jobId: '12345', released: true, state: 'NOT_IN_QUEUE', sshCleanup: { complete: true, connections: [] } };
+    }, out: line => out.push(line), err: line => err.push(line),
+  }), 0);
+  assert.equal(JSON.parse(out[0]).sshCleanup.complete, true);
+  assert.deepEqual(err, []);
+  assert.equal(main(['connect', '--exit-ssh'], { err: line => err.push(line) }), 2);
+  assert.match(err[0], /--exit-ssh is only supported by stop/);
+});

@@ -24,7 +24,7 @@ Usage:
   gl-dev open [--project-path /remote/project] [--config gl-dev.config.json] [--json] [--dry-run]
   gl-dev config [--config PATH] [--json]
   gl-dev configure [--config PATH] [--show] [--json]
-  gl-dev stop [--job-id EXPECTED_ID] [--no-wait] [--json]
+  gl-dev stop [--job-id EXPECTED_ID] [--no-wait] [--json] [--exit-ssh]
               [--poll-interval 15] [--wait-timeout 120] [--state-dir PATH]
   gl-dev status [JobID] [--host gl-login] [--json] [--timeout 120]
                        [--ssh-config /absolute/path/to/config] [--state-dir PATH]
@@ -56,6 +56,8 @@ The SSH update uses --ssh-config or ~/.ssh/config, with validation and a backup.
 open only opens the current gl-compute target; it does not query, submit or cancel jobs.
 Project path precedence: --project-path > projectPath in --config JSON.
 stop cancels only the saved managed job, after checking its ID, name, and remote owner.
+--exit-ssh also exits the gl-compute and login SSH masters after release is confirmed.
+This disconnects sessions sharing those masters; cleanup failures do not undo job release.
 status without a JobID inspects the saved managed job; explicit JobIDs must be ordinary integers.
 Managed status also displays saved requested resources, not live allocated resources.
 stop and status do not modify SSH settings.
@@ -93,6 +95,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
         'project-path': { type: 'string' },
         'skip-ssh-update': { type: 'boolean', default: false },
         'job-id': { type: 'string' },
+        'exit-ssh': { type: 'boolean', default: false },
         'state-dir': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
         host: { type: 'string', default: 'gl-login' },
@@ -112,6 +115,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
     if (values['prepare-ssh'] && (positionals[0] !== 'connect' || values['skip-ssh-update'])) throw new Error('--prepare-ssh requires connect with SSH updates enabled.');
     if (values['skip-ssh-update'] && positionals[0] !== 'connect') throw new Error('--skip-ssh-update is only supported by connect.');
     if (values['job-id'] && positionals[0] !== 'stop') throw new Error('--job-id is only supported by stop.');
+    if (values['exit-ssh'] && positionals[0] !== 'stop') throw new Error('--exit-ssh is only supported by stop.');
     const resourceKeys = ['account', 'partition', 'gpus', 'cpus', 'memory', 'time'];
     if (values['expected-job-id'] !== undefined && (positionals[0] !== 'connect' || !/^[1-9]\d*$/.test(values['expected-job-id']))) {
       throw new Error('--expected-job-id requires connect and a positive JobID.');
@@ -156,6 +160,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
       if (!Number.isInteger(waitTimeout) || waitTimeout < 0 || waitTimeout > 86400) throw new Error('Wait timeout must be 0 to 86400 seconds.');
       return finishManaged('stop', {
         host: values.host, timeout: Number(values.timeout), sshConfig: values['ssh-config'],
+        exitSsh: values['exit-ssh'],
         expectedJobId: values['job-id'], noWait: values['no-wait'], stateDir: values['state-dir'], pollInterval, waitTimeout,
       }, values.json, { run: runStop, out, err });
     }
