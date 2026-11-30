@@ -29,7 +29,7 @@ Great Lakes 登录节点：gl-login
 
 ## VS Code extension
 
-Install `vscode-extension/easy-greatlakes-0.4.1.vsix` locally in Windows VS Code via **Extensions → … → Install from VSIX…**. It can be used from a WSL workspace window, while its UI-side code runs locally. Run **Great Lakes: Configure** to review your WSL environment and save shared CLI/extension defaults.
+Install `vscode-extension/easy-greatlakes-0.6.3.vsix` locally in Windows VS Code via **Extensions → … → Install from VSIX…**. It can be used from a WSL workspace window, while its UI-side code runs locally. Run **Great Lakes: Configure** to review your WSL environment and save shared CLI/extension defaults.
 
 - **Great Lakes: Show Job Status** manually queries the managed allocation and displays job, node, timing and saved resources. Click the GL status bar item to refresh and view details.
 - **Great Lakes: Release Resources** queries the managed job, confirms its JobID/node, then runs `stop --job-id` in WSL and reports release status.
@@ -37,9 +37,9 @@ Install `vscode-extension/easy-greatlakes-0.4.1.vsix` locally in Windows VS Code
 - **Great Lakes: Open gl-compute Project** only opens the configured host and remote directory.
 - **Great Lakes: Connect and Open Project** runs this checkout's WSL CLI in an interactive terminal, waits for a ready allocation and successful gl-compute update, then opens the project in a new Remote SSH window.
 
-Defaults: WSL distribution Ubuntu-22.04, WSL user jason, repository /home/jason/easy-greatlakes. Configure greatLakes.wslDistribution, greatLakes.wslUser and greatLakes.wslRepositoryPath if needed. The remote directory is saved as greatLakes.projectPath. Preserve your working Remote SSH wrapper/settings. Existing manually submitted allocations are not adopted; Connect may request new resources.
+Empty WSL settings discover the default distribution, its local user and home. The extension includes its matching CLI and installs it automatically under `<WSL home>/.local/share/easy-greatlakes/cli/<extension version>-<content hash>/`. No checkout path is required. The old `greatLakes.wslRepositoryPath` setting is ignored. No personal username or Slurm account is shipped. Configure your own defaults before connecting. Preserve your working Remote SSH wrapper/settings. Existing manually submitted allocations are not adopted; Connect may request new resources.
 
-See [extension instructions](vscode-extension/README.md) for setup, cancellation, diagnostics, and bridge limitations. This version reuses the repository rather than bundling another CLI copy. Tests cover the bridge without running WSL or contacting the cluster. Real Windows/WSL integration remains to be verified.
+See [extension instructions](vscode-extension/README.md) for setup, cancellation, diagnostics, and bridge limitations. Version 0.5.0 bundles the CLI; the source checkout is needed only for CLI development. Tests cover the bridge without running WSL or contacting the cluster. Real Windows/WSL integration remains to be verified.
 
 ## Running the CLI
 
@@ -59,6 +59,8 @@ npm run gl-dev -- status YOUR_JOB_ID
 
 Follow the normal SSH prompts when Okta authentication is required. To authenticate separately first, run `ssh gl-login`, complete login, then `exit` back to local WSL before running the query.
 
+Before remote operations and compute SSH preparation, the CLI checks an existing SSH master with a noninteractive round trip capped at 10 seconds. This catches connections left unresponsive by suspend or a VPN interruption, even when `ssh -O check` still reports a running process. A timed-out or failed transport is closed with `ssh -O exit` for that host, then normal interactive login proceeds. Sessions sharing that master disconnect; Slurm allocations are retained. Healthy masters remain open. New connections use `ServerAliveInterval=15` and `ServerAliveCountMax=2`. Recovery occurs before the requested operation: submission/cancellation commands are never replayed after a timeout. The extension uses these CLI sources from its configured WSL repository, so this fix requires no VSIX reinstall.
+
 Example output (illustrative only):
 
 ```text
@@ -76,7 +78,7 @@ Options:
 ```bash
 node bin/gl-dev.js status YOUR_JOB_ID --json
 node bin/gl-dev.js status YOUR_JOB_ID --timeout 180
-node bin/gl-dev.js status YOUR_JOB_ID --host gl-login --ssh-config /home/jason/.ssh/config
+node bin/gl-dev.js status YOUR_JOB_ID --host gl-login --ssh-config /home/YOUR_WSL_USER/.ssh/config
 ```
 
 The status command uses local SSH settings by default, without hardcoding the account, node, or project path. It queries only the current user's queue on the current cluster. Historical, array, and heterogeneous jobs are not supported yet.
@@ -135,7 +137,7 @@ node bin/gl-dev.js connect
 npm run gl-dev -- connect
 ```
 
-The command reads `gl-dev.config.json`, which contains the current account `eecs442f26_class`, partition `spgpu`, 1 GPU, 4 CPUs, 24G CPU memory, and a 3-hour runtime. Use `--config PATH` for another JSON configuration. This implementation generates its own sbatch request using `--wrap='sleep infinity'`; it does not modify or execute the existing `~/vscode_gpu.sh`.
+The command reads your saved user configuration, then an optional local `gl-dev.config.json`. The repository ships only `gl-dev.config.example.json`, with an empty required account; it is never loaded automatically. Run `node bin/gl-dev.js configure` to save your own defaults. Alternatively copy the example to a local `gl-dev.config.json` and fill in your account; this local file is ignored by Git. Use `--config PATH` to select another JSON file. This implementation generates its own sbatch request using `--wrap='sleep infinity'`; it does not modify or execute an existing allocation script.
 
 Override resources for a single invocation without editing the config file:
 
@@ -380,3 +382,68 @@ Verify from the same WSL user and checkout with `node bin/gl-dev.js configure --
 The extension uses `configure --snapshot --json` to read initial values and a destination revision, `configure --validate-file INPUT --json` for authoritative validation, and `configure --apply-file INPUT --json` to save. INPUT is a private temporary JSON file containing `{ "config": { ... }, "revision": "sha256-..." }`, staged through the existing WSL bridge without shell interpolation. The shared saver checks that the destination still matches the editing revision while holding its lock. A stale save requires reloading. Failed saves retain the old file. If monitoring is interrupted after a save starts, it may already have completed: inspect `configure --show` before retrying. Local tests cover the wizard, cancellation, environment edits, stale revisions and the real CLI bridge in isolated temporary homes; Windows VS Code UI integration requires manual verification.
 
 In 0.4.1, **Connect and Open Project** checks the CLI configuration snapshot before asking for a folder or connection resources. If neither user nor repository config exists (`source.kind` is `defaults`), it automatically opens the same Configure resource editor in the WSL environment selected for that connection. Save creates the shared WSL user config, then Connect re-reads it and continues to the normal resource editor and job confirmation. Existing user/repository configurations skip setup. Malformed/unreadable files fail without being replaced. Closing setup or a failed save ends Connect without querying/submitting jobs. Cancelling later at connection resources keeps the defaults already saved. Stop Waiting prevents late setup replies from continuing or starting a new save; an already-started save may finish and is not rolled back. The standalone Configure command still allows editing the WSL environment. Open-only, Status and Release do not trigger setup, and activation makes no configuration/SSH calls.
+
+## Independent local configuration and testing
+
+Three identities are separate: the **WSL user** owns local files and runs the CLI; the **Great Lakes SSH user** comes from the `User` directives in WSL SSH configuration; the **Slurm account** selects the allocation/billing account. Never substitute one for another. Configure does not generate SSH entries or the Windows SSH wrapper in this release.
+
+Existing user configuration (`~/.config/easy-greatlakes/config.json`) and normal job state (`~/.local/state/easy-greatlakes/`) retain their locations. The extension no longer supplies a personal WSL username, repository path or course account. Existing explicit VS Code machine settings take precedence over discovery. With empty settings, WSL's default distribution/user and home are queried locally; CLI installation is managed by the extension. Node.js >=20, SSH, flock and working SSH setup must already exist; no source checkout is required for the extension.
+
+To simulate a new user in VS Code, create a separate test Profile, install extension version 0.5.0 there, and set this machine setting (the path is in WSL):
+
+```json
+{
+  "greatLakes.dataDirectory": "/tmp/easy-greatlakes-test/new-user"
+}
+```
+
+Run **Great Lakes: Connect and Open Project**. An empty directory must trigger Configure with an empty Slurm account. Close the wizard to verify that no job is requested; then repeat, enter your own valid account/project and save. Subsequent attempts load the test configuration. To repeat first-use testing, select another empty directory. Clear `greatLakes.dataDirectory` or return to your normal Profile to resume normal configuration/state; no real user files need to be removed. Install the new VSIX and reload the window because this change includes extension code and settings.
+
+When set, this directory contains `config.json` and `state/`. The CLI ignores normal user and repository configuration, and the extension also ignores its legacy project-path fallback. Configuration reads, edits, resource previews, status, connect and release all use the same selected directory. Changing the directory invalidates the status bar snapshot. It does not isolate SSH configuration, SSH masters or the remote account; a real test Connect may create a separate allocation, which must be released from the same test environment. Windows/WSL discovery still needs verification on a real Windows machine.
+
+For CLI-only tests, set the same root on each command without changing HOME:
+
+```bash
+EASY_GREATLAKES_DATA_DIR=/tmp/easy-greatlakes-test/cli node bin/gl-dev.js configure --snapshot --json
+EASY_GREATLAKES_DATA_DIR=/tmp/easy-greatlakes-test/cli node bin/gl-dev.js configure
+EASY_GREATLAKES_DATA_DIR=/tmp/easy-greatlakes-test/cli node bin/gl-dev.js connect --dry-run --json
+EASY_GREATLAKES_DATA_DIR=/tmp/easy-greatlakes-test/cli node bin/gl-dev.js status --json
+```
+
+The snapshot, configuration editor and dry-run make no remote requests. A fresh status with no saved managed job returns locally. Explicit CLI `--config` and `--state-dir` still override the corresponding default paths, so omit them when checking isolation. The extension explicitly clears an inherited `EASY_GREATLAKES_DATA_DIR` when its data-directory setting is empty; select isolation through the setting for extension use.
+
+## Bundled CLI runtime (0.5.0)
+
+Install the 0.5.0 VSIX in Windows local VS Code and reload the window. Configure, status, connect and release all use the bundled CLI from a versioned directory under the selected WSL user's `~/.local/share/easy-greatlakes/cli/`. The extension no longer reads a source checkout or the legacy `greatLakes.wslRepositoryPath` setting. Existing user configuration, job state, project-path fallback and `greatLakes.dataDirectory` isolation keep their previous locations and behavior. A configuration kept only inside an old checkout is not automatically imported: save it as user defaults with Configure before connecting.
+
+Before staging a command, an interactive WSL bash checks `node`, `ssh`, and `flock`, and requires Node.js >=20. Node installed through nvm is supported when available from that user's interactive bash startup. Missing dependencies, an old Node version, or failed WSL startup stop before the requested CLI action and display a diagnostic. This release checks dependencies; it does not install them or create SSH config/wrappers.
+
+The VSIX contains the CLI entrypoint, all src modules, an ESM package.json and a SHA-256 manifest. Packaging generates this bundle from the same source tree, using the extension's version. Installation copies into a temporary sibling, verifies file hashes, then atomically activates the directory. Concurrent installers reuse a complete matching copy. An incomplete or modified version is rejected without executing it. Versions with different hashes use separate directories; previous versions are retained so another window can keep using its matching CLI. The Output → Great Lakes channel shows the selected runtime path.
+
+Developer packaging from `vscode-extension/` uses the existing vsce package command; its `vscode:prepublish` hook runs `scripts/bundle-cli.cjs` automatically. For source-level tests run `node scripts/bundle-cli.cjs` before `npm test` (or use `npm test`, which now builds the bundle first). No network download is needed at runtime.
+
+Manual acceptance: install the new VSIX, leave/remove the obsolete checkout setting, and run Configure then Show Job Status from a normal Windows window with no repository folder open. Confirm the output points to `.local/share/easy-greatlakes/cli/0.5.0-...`. Test an empty isolated data directory for first-use setup, then return to the normal profile to verify existing config and managed state. Finally connect and release a test allocation. Real Windows/WSL behavior remains a manual check; automated tests run the installed CLI from temporary directories without a checkout.
+
+## First-install connection wizard (0.6.3)
+
+Configure now covers the complete connection setup in addition to resource defaults. No setup writes run on extension startup. Existing users perform a one-time import/verification of their connection setup; saved resource defaults alone no longer count as a verified connection. The six commands remain unchanged.
+
+1. Run **Great Lakes: Configure**. Choose the local WSL environment; the distribution field lists installed distributions and can use the default. The local WSL username owns the SSH files. Choose an optional separate data directory for resource configuration/job-state testing.
+2. Fill your Slurm account, resources and remote project directory in the defaults editor. The account is an allocation/billing account, not an SSH username. The **Set up SSH and Remote SSH / Test Login** entry can also run connection setup directly.
+3. When saving an uninitialized environment, choose **Import existing SSH configuration** or **Generate Great Lakes SSH configuration**. Import reads an absolute WSL config file, requires dedicated `gl-login`/`gl-compute` aliases and verifies the selected username, endpoint, ProxyJump and connection reuse. For Include/shared-only layouts, choose the file containing a dedicated compute entry or adjust the layout before importing. Symlink configuration targets are refused by the setup writer.
+4. Enter the **Great Lakes SSH username**. The wizard uses your normal SSH/password/Okta login flow and does not ask for a private-key path.
+5. Read the opened change preview. It shows before/after SSH config, helper script, Windows wrapper and Remote SSH settings. Generate preserves the original file byte-for-byte and appends the new Great Lakes block at the end. If aliases already exist, it offers Import or Cancel instead of replacing or duplicating them. New compute entries start at `unallocated.invalid` until Connect assigns a node. A non-modal notification offers **Apply and Test Login** and **Cancel**, so the preview editor remains scrollable while you review. No target files/settings change until Apply is chosen.
+6. After confirmation, the wizard validates the candidate with offline `ssh -G`, backs up existing changed files and previous Profile settings, and saves the changes. It checks the Windows wrapper via `cmd.exe` and offline `ssh -G`, then opens **Great Lakes Login Test**. Complete host-key confirmation, password and Okta there. Host verification remains enabled. The command runs only `id -un` and requires the selected Great Lakes username; it does not query Slurm or allocate resources.
+7. Once login succeeds, setup readiness is recorded and resource defaults are saved. Connect can then continue to resource selection/confirmation and allocation. Closing or declining a preview sends no login or allocation request. If authentication fails after applying changes, those changes remain saved with backups; setup is not marked ready. Rerun Configure after fixing VPN/authentication.
+
+SSH config lives at the selected WSL user's `~/.ssh/config`. Its forwarding helper is `~/.ssh/easy-greatlakes-vscode-ssh.sh`. The Windows wrapper and settings backups live under the extension's local global-storage `connections/<environment-id>/` directory. `remote.SSH.path`, `remote.SSH.configFile`, `remote.SSH.useLocalServer` and `remote.SSH.showLoginTerminal` are set for the current Profile. A conflicting workspace/remote setting causes a diagnostic instead of silently claiming success. Explicitly changed Great Lakes environment settings are also previewed and backed up before update.
+
+Backups are listed in **Output → Great Lakes**. Existing changed files receive sibling `.backup-<id>` copies. `settings.backup-<id>.json` records each Remote SSH key's old global value and whether it existed; `environment-settings.backup-<id>.json` records changed Great Lakes environment settings. To restore, close active setup/connection operations, copy the relevant file backup to its original path, and restore the recorded global setting values (remove keys that had no previous global value). Newly created files have no prior file backup. There is no automatic rollback/retry after a partial save; failures identify the backups and preserve submitted jobs. The setup writer refuses intervening file/setting changes and shares the SSH updater's lock for the main config.
+
+Isolation note: `greatLakes.dataDirectory` still isolates resource defaults and managed job state only. SSH files and reusable connections belong to the WSL user and are shared across Profiles using that user. Setup explicitly previews those shared file changes even when testing with a separate data directory.
+
+Validation covers generated/imported configurations, real local `ssh -G` evaluation, wrapper argv forwarding, cancellation, backups, stale writes, partial failures, authentication-only CLI/bridge behavior and first-use gating. Real Windows `.bat` execution, Remote SSH and Okta must be verified with the packaged extension; automated tests do not log in or modify your real SSH/Windows settings.
+
+### SSH preview updates in 0.6.3
+
+The optional private-key step has been removed. The change preview uses a non-modal notification, so you can scroll and inspect the document before clicking Apply. Generate now appends new aliases after the original config, keeping all existing bytes, comments and line endings. Existing Great Lakes aliases (including grouped entries or detected Include-based aliases) lead to Import/Cancel. Importing the current config keeps its current node. Earlier wildcard/global SSH settings can take precedence over appended values; offline validation rejects incompatible effective settings instead of rewriting earlier content.
