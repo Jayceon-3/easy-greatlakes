@@ -1,3 +1,4 @@
+import { testLogin } from './login-test.js';
 import { prepareComputeSsh } from './compute-ssh.js';
 import { updateComputeHost } from './ssh-config.js';
 import { stop } from './stop.js';
@@ -22,6 +23,7 @@ Usage:
                  [--expected-job-id ID]
                  [--open] [--project-path /remote/project]
   gl-dev open [--project-path /remote/project] [--config gl-dev.config.json] [--json] [--dry-run]
+  gl-dev login-test --login-user USER [--timeout 300] [--json]
   gl-dev config [--config PATH] [--json]
   gl-dev configure [--config PATH] [--show] [--json]
   gl-dev stop [--job-id EXPECTED_ID] [--no-wait] [--json] [--exit-ssh]
@@ -65,7 +67,7 @@ stop and status do not modify SSH settings.
 Ctrl+C stops waiting and retains the job. Use gl-dev stop to release the managed allocation.
 Exit codes: 0 = command succeeded (check released/ready fields); 1 = operation failed; 2 = invalid arguments; 130 = interrupted.`;
 
-export function main(argv, { query = queryStatus, managedQuery = queryManagedStatus, runConnect = connect, runStop = stop, updateSsh = updateComputeHost, prepareSsh = prepareComputeSsh, openWindow = openProject, runConfigure = configure, loadConfig = loadConfiguration, interactive = Boolean(stdin.isTTY), out = console.log, err = console.error } = {}) {
+export function main(argv, { query = queryStatus, managedQuery = queryManagedStatus, runConnect = connect, runStop = stop, updateSsh = updateComputeHost, prepareSsh = prepareComputeSsh, openWindow = openProject, runConfigure = configure, runLoginTest = testLogin, loadConfig = loadConfiguration, interactive = Boolean(stdin.isTTY), out = console.log, err = console.error } = {}) {
   let values, positionals, tokens;
   try {
     ({ values, positionals, tokens } = parseArgs({
@@ -74,6 +76,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
       allowPositionals: true,
       options: {
         config: { type: 'string' },
+        'login-user': { type: 'string' },
         show: { type: 'boolean', default: false },
         snapshot: { type: 'boolean', default: false },
         'apply-file': { type: 'string' },
@@ -130,6 +133,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
     if ((values['dry-run'] && !['connect', 'open'].includes(positionals[0])) || (positionals[0] !== 'connect' && resourceKeys.some(key => values[key] !== undefined))) {
       throw new Error('Resource overrides and --dry-run are only supported by connect.');
     }
+    if (values['login-user'] !== undefined && positionals[0] !== 'login-test') throw new Error('--login-user requires login-test.');
     if (positionals[0] === 'configure') {
       if (positionals.length !== 1) throw new Error('Usage: gl-dev configure [--show] [--config PATH] [--json].');
       if (tokens.some(token => token.kind === 'option' && !['config', 'show', 'json', 'snapshot', 'apply-file', 'validate-file'].includes(token.name))) {
@@ -138,6 +142,20 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
       if ([values.show, values.snapshot, values['apply-file'] !== undefined, values['validate-file'] !== undefined].filter(Boolean).length > 1) throw new Error('Choose one configure operation.');
       if ((values.snapshot || values['apply-file'] !== undefined || values['validate-file'] !== undefined) && !values.json) throw new Error('Configuration machine operations require --json.');
       return finishConfigure({ configPath: values.config, show: values.show, ...(values.snapshot ? { snapshot: true } : {}), ...(values['apply-file'] !== undefined ? { applyFile: values['apply-file'] } : {}), ...(values['validate-file'] !== undefined ? { validateFile: values['validate-file'] } : {}) }, values.json, { runConfigure, out, err });
+    }
+    if (positionals[0] === 'login-test') {
+      if (positionals.length !== 1 || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(values['login-user'] ?? '')) throw new Error('Usage: gl-dev login-test --login-user USER [--timeout 300] [--json].');
+      validateOptions({ jobId: '1', host: values.host, timeout: Number(values.timeout) });
+      return (async () => {
+        try {
+          const result = await runLoginTest({ host: values.host, timeout: Number(values.timeout), sshConfig: values['ssh-config'], loginUser: values['login-user'] });
+          out(values.json ? JSON.stringify(result) : `Authenticated as ${result.user} on ${result.host}.`);
+          return 0;
+        } catch (error) {
+          err(values.json ? JSON.stringify({ error: { code: error.code ?? 'LOGIN_TEST_FAILED', message: error.message } }) : error.message);
+          return 1;
+        }
+      })();
     }
     if (positionals[0] === 'config') {
       if (positionals.length !== 1) throw new Error('Usage: gl-dev config [--config PATH] [--json].');

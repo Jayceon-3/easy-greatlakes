@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { DEFAULT_RESOURCES, loadConfiguration, saveConfiguration, inspectConfiguration, resolveConnectConfig, resolveProjectPath, userConfigPath, configurationRevision, validateSavedConfiguration } from './config.js';
 
 const FIELDS = [
-  ['account', 'Slurm account (not SSH username)'], ['partition', 'Partition'],
+  ['account', 'Slurm account'], ['partition', 'Partition'],
   ['gpus', 'GPU count'], ['cpus', 'CPU cores per task'], ['memory', 'CPU memory (e.g. 24G)'],
   ['time', 'Allocation runtime (HH:MM:SS)'], ['projectPath', 'Remote project directory (optional)'],
 ];

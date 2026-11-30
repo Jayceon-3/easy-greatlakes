@@ -6,15 +6,16 @@ const { validateProjectPath } = require('./open-project.cjs');
 
 function quote(value) { return "'" + String(value).replaceAll("'", "'\"'\"'") + "'"; }
 
-function buildRequest(settings, id = randomUUID(), { action = 'connect', expectedJobId, resources, payload } = {}) {
-  if (!['connect', 'status', 'stop', 'config', 'project', 'configure-read', 'configure-check', 'configure-save'].includes(action)) throw new Error('Invalid CLI action.');
+function buildRequest(settings, id = randomUUID(), { action = 'connect', expectedJobId, resources, payload, loginUser } = {}) {
+  if (!['connect', 'status', 'stop', 'config', 'project', 'configure-read', 'configure-check', 'configure-save', 'login-test'].includes(action)) throw new Error('Invalid CLI action.');
+  if (action === 'login-test' && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(loginUser ?? '')) throw new Error('Login test requires a Great Lakes username.');
   if (action === 'stop' && !/^[1-9]\d*$/.test(expectedJobId ?? '')) throw new Error('Release requires an explicit JobID.');
   if (expectedJobId !== undefined && !/^[1-9]\d*$/.test(expectedJobId)) throw new Error('Invalid expected JobID.');
   if (resources !== undefined && !['connect', 'config'].includes(action)) throw new Error('Resource parameters require connect or config.');
   const resourceFlags = resources === undefined ? '' : Object.entries(require('./resource-editor.cjs').validateResourceConfig(resources))
     .map(([key, value]) => ` --${key} ${quote(String(value))}`).join('');
   const localPreview = ['config', 'project'].includes(action) || action.startsWith('configure-');
-  const label = action === 'connect' ? 'Connect' : action === 'stop' ? 'Release' : localPreview ? 'Configuration' : 'Status';
+  const label = action === 'login-test' ? 'Login Test' : action === 'connect' ? 'Connect' : action === 'stop' ? 'Release' : localPreview ? 'Configuration' : 'Status';
   const environment = environmentValues(settings);
   validateEnvironment(environment);
   const { wslDistribution: distribution, wslUser: user, dataDirectory } = environment;
@@ -24,7 +25,7 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
   const directory = `/tmp/gl-dev-extension-${id}`;
   const windowsDirectory = `\\\\wsl.localhost\\${distribution}\\tmp\\gl-dev-extension-${id}`;
   if (['configure-check', 'configure-save'].includes(action) && !payload) throw new Error('Configuration payload required.');
-  const command = action === 'connect' ? `connect --json --prepare-ssh${resources === undefined ? ' --reuse-managed' : resourceFlags}${expectedJobId ? ` --expected-job-id ${quote(expectedJobId)}` : ''}`
+  const command = action === 'login-test' ? `login-test --json --timeout 300 --login-user ${quote(loginUser)}` : action === 'connect' ? `connect --json --prepare-ssh${resources === undefined ? ' --reuse-managed' : resourceFlags}${expectedJobId ? ` --expected-job-id ${quote(expectedJobId)}` : ''}`
     : action === 'stop' ? `stop --json --job-id ${quote(expectedJobId)} --exit-ssh` : action === 'config' ? `connect --dry-run --json${resourceFlags}` : action === 'project' ? 'open --dry-run --json' : action === 'configure-read' ? 'configure --snapshot --json' : action === 'configure-check' ? `configure --validate-file ${quote(`${directory}/payload.json`)} --json` : action === 'configure-save' ? `configure --apply-file ${quote(`${directory}/payload.json`)} --json` : 'status --json';
   const script = [
     'umask 077',
@@ -54,7 +55,7 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
     '  exit "$?"',
     'fi',
   ].join('\n');
-  return { action, expectedJobId, label, payload, directory: windowsDirectory, scriptPath: `${directory}/run.sh`, distribution, user, repository, script };
+  return { action, expectedJobId, loginUser, label, payload, directory: windowsDirectory, scriptPath: `${directory}/run.sh`, distribution, user, repository, script };
 }
 
 async function prepareRequest(request, files = fs) {
@@ -65,7 +66,7 @@ async function prepareRequest(request, files = fs) {
 }
 
 async function runWslConnect(vscode, settings, output, {
-  action = 'connect', expectedJobId, resources, payload, platform = process.platform, files = fs, request, pollMs = 750, signal, ioTimeoutMs = 10000, maxWaitMs = 40 * 60 * 1000, prepare = prepareRequest, ensureRuntime = require('./cli-runtime.cjs').ensureRuntime,
+  action = 'connect', expectedJobId, resources, payload, loginUser, platform = process.platform, files = fs, request, pollMs = 750, signal, ioTimeoutMs = 10000, maxWaitMs = 40 * 60 * 1000, prepare = prepareRequest, ensureRuntime = require('./cli-runtime.cjs').ensureRuntime,
 } = {}) {
   if (platform !== 'win32') throw new Error('This command must run in the Windows local extension host. Install this extension locally, not in WSL.');
   if (signal?.aborted) throw new Error('Operation monitoring cancelled before WSL discovery.');
@@ -73,7 +74,7 @@ async function runWslConnect(vscode, settings, output, {
     const resolved = await resolveEnvironment(settings, { platform });
     const runtime = await ensureRuntime(resolved, output);
     if (signal?.aborted) throw new Error('Operation cancelled before CLI startup.');
-    request = buildRequest(runtime, undefined, { action, expectedJobId, resources, payload });
+    request = buildRequest(runtime, undefined, { action, expectedJobId, resources, payload, loginUser });
   }
   const label = request.label ?? 'Connect';
   const configurationAction = ['config', 'project'].includes(request.action) || request.action?.startsWith('configure-');
@@ -141,7 +142,7 @@ async function runWslConnect(vscode, settings, output, {
         const text = await boundedRead(win32.join(request.directory, 'result.json'));
         if (settled) return;
         const result = JSON.parse(text);
-        validateResult(result, request.action ?? 'connect', request.expectedJobId);
+        validateResult(result, request.action ?? 'connect', request.expectedJobId, request.loginUser);
         try { await files.rm(request.directory, { recursive: true, force: true }); }
         catch (error) { output.appendLine(`Could not remove temporary result files: ${error.message}`); }
         finish(null, result);
@@ -163,7 +164,11 @@ async function runWslConnect(vscode, settings, output, {
   });
 }
 
-function validateResult(result, action, expectedJobId) {
+function validateResult(result, action, expectedJobId, loginUser) {
+  if (action === 'login-test') {
+    if (result?.host !== 'gl-login' || result.authenticated !== true || result.user !== loginUser) throw new Error('Login test did not confirm the expected Great Lakes username.');
+    return;
+  }
   if (action.startsWith('configure-')) {
     if (!result || typeof result.config !== 'object' || !result.config || Array.isArray(result.config)) throw new Error('Invalid configuration result.');
     if (action === 'configure-read') {

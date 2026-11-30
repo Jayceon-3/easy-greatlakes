@@ -17,12 +17,13 @@ function activate(context) {
       jobStatus.observe(options.action ?? 'connect', result, settings, options);
       return result;
     } catch (error) {
-      if (!['config', 'project'].includes(options.action) && !options.action?.startsWith('configure-')) jobStatus.unknown(error, settings);
+      if (!['config', 'project', 'login-test'].includes(options.action) && !options.action?.startsWith('configure-')) jobStatus.unknown(error, settings);
       throw error;
     }
   };
   const loadProjectPath = async () => (await bridge(vscode, vscode.workspace.getConfiguration('greatLakes'), output, { action: 'project', maxWaitMs: 30000 })).projectPath;
-  const configure = createConfigure(vscode, output, { bridge });
+  const connectionSetup = require('./connection-setup.cjs').createConnectionSetup(vscode, output, { storagePath: context.globalStorageUri.fsPath, bridge });
+  const configure = createConfigure(vscode, output, { bridge, connectionSetup });
   const connectProject = createConnectProject(vscode, output, { bridge, configure });
   const releaseResources = createReleaseResources(vscode, output, { bridge });
   let activeOperation;
