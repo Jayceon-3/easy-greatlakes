@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const require = createRequire(import.meta.url);
 const { buildRequest, prepareRequest, runWslConnect: realRunWslConnect, createConnectProject: realCreateConnectProject } = require('../vscode-extension/wsl-connect.cjs');
-const runWslConnect = (vscode, settings, output, options) => realRunWslConnect(vscode, settings, output, { prepare: async () => {}, ...options });
-const createConnectProject = (vscode, output, options) => realCreateConnectProject(vscode, output, { ensureConfiguration: async () => ({ config: {} }), selectResources: async () => ({ config: { account: 'example', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' } }), ...options });
-const settings = { get: (_key, fallback) => fallback };
+const runWslConnect = (vscode, settings, output, options) => realRunWslConnect(vscode, settings, output, { ensureRuntime: async settings => settings, prepare: async () => {}, request: buildRequest(settings, undefined, options), ...options });
+const createConnectProject = (vscode, output, options) => realCreateConnectProject(vscode, output, { resolve: async settings => settings, ensureConfiguration: async () => ({ config: {} }), selectResources: async () => ({ config: { account: 'example', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' } }), ...options });
+const testEnvironment = { wslDistribution: 'Ubuntu-22.04', wslUser: 'jason', cliDirectory: '/home/jason/easy-greatlakes' };
+const settings = { get: (key, fallback) => testEnvironment[key] ?? fallback };
 const ready = { host: 'gl-login', jobId: '12345', state: 'RUNNING', ready: true, node: 'gl1504', sshConfigUpdate: { node: 'gl1504', changed: true }, computeSsh: { ready: true, node: 'gl1504' } };
 function gui() {
   const calls = { opens: [], errors: [], info: [], terminals: [], logs: [] };
@@ -41,8 +42,8 @@ test('bridge uses the configured WSL identity and existing CLI without changing 
 });
 
 test('invalid settings are rejected before starting a terminal', () => {
-  for (const update of [{ wslDistribution: '../bad' }, { wslUser: '-root' }, { wslRepositoryPath: 'relative' }]) {
-    assert.throws(() => buildRequest({ get: (key, fallback) => update[key] ?? fallback }));
+  for (const update of [{ wslDistribution: '../bad' }, { wslUser: '-root' }, { cliDirectory: 'relative' }]) {
+    assert.throws(() => buildRequest({ get: (key, fallback) => update[key] ?? settings.get(key, fallback) }));
   }
 });
 
@@ -53,7 +54,7 @@ test('generated shell command safely handles quotes and writes an atomic result'
   mkdirSync(repository);
   mkdirSync(join(repository, 'bin'));
   writeFileSync(join(repository, 'bin/gl-dev.js'), 'process.stdout.write(JSON.stringify({ready:true}));');
-  const request = buildRequest({ get: (key, fallback) => key === 'wslRepositoryPath' ? repository : fallback });
+  const request = buildRequest({ get: (key, fallback) => key === 'cliDirectory' ? repository : settings.get(key, fallback) });
   const temp = request.directory.split('\\').at(-1);
   const resultPath = '/tmp/' + temp;
   t.after(() => rmSync(resultPath, { recursive: true, force: true }));
@@ -156,7 +157,7 @@ test('SIGINT and nonzero CLI exits always write final exit status', t => {
     ['process.exit(7);', '7'],
   ]) {
     writeFileSync(join(dir, 'bin/gl-dev.js'), source);
-    const request = buildRequest({ get: (key, fallback) => key === 'wslRepositoryPath' ? dir : fallback });
+    const request = buildRequest({ get: (key, fallback) => key === 'cliDirectory' ? dir : settings.get(key, fallback) });
     const resultPath = '/tmp/' + request.directory.split('\\').at(-1);
     t.after(() => rmSync(resultPath, { recursive: true, force: true }));
     const result = spawnSync('/bin/bash', ['-c', request.script], {
@@ -277,7 +278,7 @@ test('actual interactive bash executes a staged launcher file with intact status
   writeFileSync(join(home, '.bashrc'), '# Isolated test startup\n');
   mkdirSync(join(home, 'bin'));
   writeFileSync(join(home, 'bin/gl-dev.js'), 'process.stdout.write(JSON.stringify({ready:true}));');
-  const request = buildRequest({ get: (key, fallback) => key === 'wslRepositoryPath' ? home : fallback });
+  const request = buildRequest({ get: (key, fallback) => key === 'cliDirectory' ? home : settings.get(key, fallback) });
   const directory = request.scriptPath.slice(0, -'/run.sh'.length);
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const localPath = path => directory + path.slice(request.directory.length).replaceAll('\\', '/');
@@ -350,7 +351,7 @@ test('Configure launcher executes the actual CLI snapshot/check/save with an iso
   mkdirSync(repository); mkdirSync(home); mkdirSync(join(repository, 'bin'));
   writeFileSync(join(repository, 'package.json'), '{"type":"module"}');
   writeFileSync(join(repository, 'bin/gl-dev.js'), `import ${JSON.stringify(new URL('../bin/gl-dev.js', import.meta.url).href)};`);
-  const environment = { get: (key, fallback) => key === 'wslRepositoryPath' ? repository : fallback };
+  const environment = { get: (key, fallback) => key === 'cliDirectory' ? repository : settings.get(key, fallback) };
   async function invoke(action, payload) {
     const request = buildRequest(environment, undefined, { action, payload });
     const directory = request.scriptPath.slice(0, -'/run.sh'.length);

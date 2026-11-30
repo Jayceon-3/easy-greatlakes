@@ -3,6 +3,7 @@ import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { defaultStateDirectory } from './data-paths.js';
 
 export function saveState(path, state) {
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -32,7 +33,7 @@ export function loadState(path) {
 
 export async function withStateLock(options, action) {
   const { host, sshConfig } = options;
-  const stateDir = resolve(options.stateDir ?? join(homedir(), '.local/state/easy-greatlakes'));
+  const stateDir = resolve(options.stateDir ?? defaultStateDirectory(homedir()));
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const scope = createHash('sha256').update(JSON.stringify([host, sshConfig ? resolve(sshConfig) : null])).digest('hex').slice(0, 24);
   const statePath = join(stateDir, `${scope}.json`);

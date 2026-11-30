@@ -11,7 +11,7 @@ import { main } from '../src/cli.js';
 async function fixture(t, phase = 'active') {
   const stateDir = mkdtempSync(join(tmpdir(), 'gl-stop-'));
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
-  const options = { host: 'gl-login', timeout: 120, stateDir, config: readConnectConfig('gl-dev.config.json'), noWait: true };
+  const options = { host: 'gl-login', timeout: 120, stateDir, config: readConnectConfig('test/fixtures/resources.json'), noWait: true };
   const path = () => join(stateDir, readdirSync(stateDir).find(name => name.endsWith('.json')));
   const state = () => JSON.parse(readFileSync(path(), 'utf8'));
   const row = (status = 'RUNNING') => `12345|${status}|gl1504|${state().name}|None`;

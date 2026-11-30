@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const { win32 } = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { environmentValues, frozenSettings, validateEnvironment, resolveEnvironment } = require('./environment.cjs');
 const { validateProjectPath } = require('./open-project.cjs');
 
 function quote(value) { return "'" + String(value).replaceAll("'", "'\"'\"'") + "'"; }
@@ -14,12 +15,11 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
     .map(([key, value]) => ` --${key} ${quote(String(value))}`).join('');
   const localPreview = ['config', 'project'].includes(action) || action.startsWith('configure-');
   const label = action === 'connect' ? 'Connect' : action === 'stop' ? 'Release' : localPreview ? 'Configuration' : 'Status';
-  const distribution = settings.get('wslDistribution', 'Ubuntu-22.04');
-  const user = settings.get('wslUser', 'jason');
-  const repository = settings.get('wslRepositoryPath', '/home/jason/easy-greatlakes');
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(distribution)) throw new Error('Invalid greatLakes.wslDistribution.');
-  if (!/^[a-z_][a-z0-9_-]*\$?$/.test(user)) throw new Error('Invalid greatLakes.wslUser.');
-  if (validateProjectPath(repository)) throw new Error('greatLakes.wslRepositoryPath must be an absolute WSL repository path.');
+  const environment = environmentValues(settings);
+  validateEnvironment(environment);
+  const { wslDistribution: distribution, wslUser: user, dataDirectory } = environment;
+  const repository = settings.get('cliDirectory');
+  if (validateProjectPath(repository)) throw new Error('Managed CLI directory is unavailable.');
   if (!/^[a-f0-9-]+$/.test(id)) throw new Error('Invalid request ID.');
   const directory = `/tmp/gl-dev-extension-${id}`;
   const windowsDirectory = `\\\\wsl.localhost\\${distribution}\\tmp\\gl-dev-extension-${id}`;
@@ -48,7 +48,7 @@ function buildRequest(settings, id = randomUUID(), { action = 'connect', expecte
     "trap 'exit 130' INT",
     "trap 'exit 143' TERM",
     // The conditional also works when interactive startup enables errexit.
-    `if (cd ${quote(repository)} && node bin/gl-dev.js ${command}) > ${quote(`${directory}/result.tmp`)}; then`,
+    `if (cd ${quote(repository)} && ${dataDirectory ? `EASY_GREATLAKES_DATA_DIR=${quote(dataDirectory)} ` : 'env -u EASY_GREATLAKES_DATA_DIR '}node bin/gl-dev.js ${command}) > ${quote(`${directory}/result.tmp`)}; then`,
     '  exit 0',
     'else',
     '  exit "$?"',
@@ -65,8 +65,16 @@ async function prepareRequest(request, files = fs) {
 }
 
 async function runWslConnect(vscode, settings, output, {
-  action = 'connect', expectedJobId, resources, payload, platform = process.platform, files = fs, request = buildRequest(settings, undefined, { action, expectedJobId, resources, payload }), pollMs = 750, signal, ioTimeoutMs = 10000, maxWaitMs = 40 * 60 * 1000, prepare = prepareRequest,
+  action = 'connect', expectedJobId, resources, payload, platform = process.platform, files = fs, request, pollMs = 750, signal, ioTimeoutMs = 10000, maxWaitMs = 40 * 60 * 1000, prepare = prepareRequest, ensureRuntime = require('./cli-runtime.cjs').ensureRuntime,
 } = {}) {
+  if (platform !== 'win32') throw new Error('This command must run in the Windows local extension host. Install this extension locally, not in WSL.');
+  if (signal?.aborted) throw new Error('Operation monitoring cancelled before WSL discovery.');
+  if (!request) {
+    const resolved = await resolveEnvironment(settings, { platform });
+    const runtime = await ensureRuntime(resolved, output);
+    if (signal?.aborted) throw new Error('Operation cancelled before CLI startup.');
+    request = buildRequest(runtime, undefined, { action, expectedJobId, resources, payload });
+  }
   const label = request.label ?? 'Connect';
   const configurationAction = ['config', 'project'].includes(request.action) || request.action?.startsWith('configure-');
   const interruptionNote = request.action === 'stop'
@@ -75,14 +83,14 @@ async function runWslConnect(vscode, settings, output, {
       ? 'Saving may already have completed. Inspect configure --show before editing again; no automatic retry is performed.'
       : configurationAction ? 'No SSH or job operations were requested.' : 'No cancellation was sent. Any submitted job is retained.';
   if (signal?.aborted) throw new Error(`${label} monitoring cancelled.`);
-  if (platform !== 'win32') throw new Error(`${label} must run in the Windows local extension host. Install this extension locally, not in WSL.`);
-  output.appendLine(`Running WSL ${label.toLowerCase()}: ${request.distribution}, user ${request.user}, repository ${request.repository}`);
+  output.appendLine(`Running WSL ${label.toLowerCase()}: ${request.distribution}, user ${request.user}, managed CLI ${request.repository}`);
   try {
     await prepare(request, files);
   } catch (error) {
     throw new Error(`Could not stage the WSL launcher at ${request.directory}: ${error.message}. Check the WSL distribution/user and Windows WSL file-share access.`);
   }
   if (signal?.aborted) throw new Error(`${label} monitoring cancelled before terminal startup.`);
+  if (settings.get('dataDirectory', '')) output.appendLine(`Custom data directory: ${settings.get('dataDirectory')}`);
   output.appendLine(`Launcher file: ${request.scriptPath}`);
   // An actual VS Code terminal gives SSH a controlling TTY for password/Okta prompts.
   // stdout carries only JSON to a private per-request file; stderr stays visible.
@@ -211,7 +219,7 @@ function waitForOperation(task, signal) {
   });
 }
 
-function createConnectProject(vscode, output, { bridge = runWslConnect, selectResources = require('./connect-resources.cjs').selectConnectionResources, loadProjectPath, configure, ensureConfiguration = require('./configure.cjs').ensureConnectionConfiguration } = {}) {
+function createConnectProject(vscode, output, { bridge = runWslConnect, selectResources = require('./connect-resources.cjs').selectConnectionResources, loadProjectPath, configure, ensureConfiguration = require('./configure.cjs').ensureConnectionConfiguration, resolve = resolveEnvironment } = {}) {
   let running = false;
   let controller;
   const run = async () => {
@@ -226,13 +234,14 @@ function createConnectProject(vscode, output, { bridge = runWslConnect, selectRe
     try {
       if (!vscode.extensions.getExtension('ms-vscode-remote.remote-ssh')) throw new Error('Install and enable Remote - SSH locally.');
       const configuration = vscode.workspace.getConfiguration('greatLakes');
-      const snapshot = Object.fromEntries(['wslDistribution', 'wslUser', 'wslRepositoryPath'].map(key => [key, configuration.get(key)]));
-      const settings = { get: (key, fallback) => snapshot[key] ?? fallback };
-      const current = await waitForOperation(ensureConfiguration(vscode, settings, output, { bridge, configure, signal: operation.signal }), operation.signal);
+      const settings = await waitForOperation(resolve(frozenSettings(environmentValues(configuration))), operation.signal);
+      if (operation.signal.aborted) return;
+      const current = await waitForOperation(ensureConfiguration(vscode, settings, output, { bridge, configure: configure ?? require('./configure.cjs').createConfigure(vscode, output, { bridge, resolve }), signal: operation.signal }), operation.signal);
       if (!current || operation.signal.aborted) return;
       // First-use setup must finish before resolving a folder or querying jobs.
       const { getProjectPath, openProjectWindow } = require('./open-project.cjs');
       const projectPath = await waitForOperation(getProjectPath(vscode, {
+        isolated: Boolean(settings.get('dataDirectory', '')),
         loadProjectPath: loadProjectPath ?? (async () => current.config.projectPath === '' ? null : current.config.projectPath ?? null),
       }), operation.signal);
       if (projectPath === undefined || operation.signal.aborted) return;

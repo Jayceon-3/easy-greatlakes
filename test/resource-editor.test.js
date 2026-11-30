@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { resolveConnectConfig, readConnectConfig } from '../src/connect.js';
 const require = createRequire(import.meta.url);
+const testEnvironment = require('./fixtures/environment.cjs');
 const { FIELDS, validateResourceInput, validateResourceConfig, loadDefaultResources, editResourceConfig } = require('../vscode-extension/resource-editor.cjs');
 const { buildRequest, runWslConnect } = require('../vscode-extension/wsl-connect.cjs');
 const defaults = { account: 'example_class', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' };
-const settings = { get: (_key, fallback) => fallback };
+const settings = testEnvironment;
 const output = { appendLine() {} };
 
 function gui(choices, inputs = [], snapshots = [defaults]) {
@@ -49,7 +50,7 @@ test('all six fields are editable, prefilled, and edits do not mutate defaults',
   assert.deepEqual(defaults, original);
   assert.equal(g.calls.inputs[0].value, '1');
   assert.equal(g.calls.inputs[2].value, '24G');
-  assert.match(g.calls.inputs[2].prompt, /not GPU memory/);
+  assert.match(g.calls.inputs[2].prompt, /CPU memory/);
 });
 
 test('closing an input preserves selection; closing summary cancels the editor', async () => {
@@ -120,8 +121,13 @@ test('editor freezes the WSL environment for reset and can cancel before reading
 test('generated configuration launcher runs the real CLI preview without modifying its file', t => {
   const home = mkdtempSync(join(tmpdir(), 'gl-preview-home-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const before = readFileSync('gl-dev.config.json', 'utf8');
-  const request = buildRequest({ get: (key, fallback) => key === 'wslRepositoryPath' ? process.cwd() : fallback }, undefined, { action: 'config' });
+  const before = JSON.stringify(defaults);
+  const { mkdirSync, writeFileSync } = require('node:fs');
+  mkdirSync(join(home, 'bin'));
+  writeFileSync(join(home, 'bin/gl-dev.js'), `import ${JSON.stringify(new URL('../bin/gl-dev.js', import.meta.url).href)};`);
+  writeFileSync(join(home, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(home, 'config.json'), before);
+  const request = buildRequest({ get: (key, fallback) => key === 'cliDirectory' || key === 'dataDirectory' ? home : testEnvironment.get(key, fallback) }, undefined, { action: 'config' });
   assert.match(request.script, /connect --dry-run --json/);
   assert.doesNotMatch(request.script, /read -r -p/);
   assert.doesNotMatch(request.script, /--prepare-ssh|--reuse-managed|stop --json/);
@@ -129,8 +135,8 @@ test('generated configuration launcher runs the real CLI preview without modifyi
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const result = spawnSync('/bin/bash', ['-c', request.script], { encoding: 'utf8', timeout: 5000, env: { ...process.env, HOME: home } });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(readFileSync(`${directory}/result.json`, 'utf8')), readConnectConfig('gl-dev.config.json'));
-  assert.equal(readFileSync('gl-dev.config.json', 'utf8'), before);
+  assert.deepEqual(JSON.parse(readFileSync(`${directory}/result.json`, 'utf8')), defaults);
+  assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), before);
 });
 
 test('configuration bridge accepts resource JSON without job fields and rejects invalid resources', async () => {
@@ -141,7 +147,7 @@ test('configuration bridge accepts resource JSON without job fields and rejects 
       onDidCloseTerminal: () => ({ dispose() {} }),
     } };
     const task = runWslConnect(vscode, settings, output, {
-      action: 'config', platform: 'win32', prepare: async () => {},
+      action: 'config', platform: 'win32', ensureRuntime: async settings => settings, prepare: async () => {},
       files: { readFile: async path => path.endsWith('\\exit') ? '0' : JSON.stringify(config), rm: async () => {} },
     });
     if (config === defaults) assert.deepEqual(await task, defaults);
@@ -157,7 +163,7 @@ test('failed CLI configuration read reveals its diagnostic terminal', async () =
     onDidCloseTerminal: () => ({ dispose() {} }),
   } };
   await assert.rejects(runWslConnect(vscode, settings, output, {
-    action: 'config', platform: 'win32', prepare: async () => {},
+    action: 'config', platform: 'win32', ensureRuntime: async settings => settings, prepare: async () => {},
     files: { readFile: async () => '2' },
   }), /configuration error/);
   assert.equal(shown, true);

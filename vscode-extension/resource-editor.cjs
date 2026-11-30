@@ -1,9 +1,9 @@
 const FIELDS = Object.freeze([
   { key: 'gpus', label: 'GPU count', hint: 'Positive integer, e.g. 1', numeric: true },
   { key: 'cpus', label: 'CPU cores', hint: 'CPUs per task, e.g. 4', numeric: true },
-  { key: 'memory', label: 'CPU memory', hint: 'CPU memory, not GPU memory; e.g. 24G or 24000M' },
-  { key: 'time', label: 'Time limit', hint: 'Allocation runtime, not SSH timeout; HH:MM:SS, e.g. 01:00:00' },
-  { key: 'account', label: 'Account', hint: 'Slurm resource account, not your SSH username' },
+  { key: 'memory', label: 'CPU memory', hint: 'Amount of CPU memory, e.g. 24G or 24000M' },
+  { key: 'time', label: 'Time limit', hint: 'Allocation duration in HH:MM:SS, e.g. 01:00:00' },
+  { key: 'account', label: 'Slurm account', hint: 'Slurm account to use for this allocation' },
   { key: 'partition', label: 'Partition', hint: 'Slurm partition name' },
 ]);
 
@@ -46,7 +46,7 @@ async function loadDefaultResources(vscode, settings, output, { bridge, signal }
 
 async function editResourceConfig(vscode, settings, output, { loadDefaults = loadDefaultResources, signal, initialConfig } = {}) {
   // Use one environment for initial load and reset even if settings change.
-  const snapshot = Object.fromEntries(['wslDistribution', 'wslUser', 'wslRepositoryPath'].map(key => [key, settings.get(key)]));
+  const snapshot = require('./environment.cjs').environmentValues(settings);
   const source = { get: (key, fallback) => snapshot[key] ?? fallback };
   const readDefaults = async () => validateResourceConfig(await loadDefaults(vscode, source, output, { signal }));
   if (signal?.aborted) return undefined;

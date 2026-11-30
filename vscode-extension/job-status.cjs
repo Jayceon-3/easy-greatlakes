@@ -1,10 +1,9 @@
 const { runWslConnect } = require('./wsl-connect.cjs');
 const { FIELDS } = require('./resource-editor.cjs');
 
-const ENVIRONMENT = { wslDistribution: 'Ubuntu-22.04', wslUser: 'jason', wslRepositoryPath: '/home/jason/easy-greatlakes' };
-function environment(settings) {
-  return Object.fromEntries(Object.entries(ENVIRONMENT).map(([key, fallback]) => [key, settings.get(key, fallback)]));
-}
+const { ENVIRONMENT_DEFAULTS: ENVIRONMENT, environmentValues } = require('./environment.cjs');
+
+function environment(settings) { return settings.scope ?? environmentValues(settings); }
 
 function describeSnapshot(snapshot) {
   const { result, checkedAt, source } = snapshot;
@@ -19,7 +18,7 @@ function describeSnapshot(snapshot) {
     for (const field of FIELDS) lines.push(`${field.label}: ${result.requestedConfig[field.key] ?? '—'}`);
   } else lines.push('', 'Saved requested resources: unavailable.');
   lines.push('', `Snapshot: ${checkedAt.toLocaleString()}`, `Source: ${source}`, 'Manual refresh; remaining time is from this snapshot.',
-    `WSL: ${snapshot.scope.wslDistribution} / ${snapshot.scope.wslUser}`, `Repository: ${snapshot.scope.wslRepositoryPath}`);
+    `WSL: ${snapshot.scope.wslDistribution} / ${snapshot.scope.wslUser}`, `Data directory: ${snapshot.scope.dataDirectory || '(normal user configuration)'}`);
   return lines.join('\n');
 }
 

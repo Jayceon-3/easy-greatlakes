@@ -1,11 +1,11 @@
 function validateProjectPath(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\x00-\x1f\x7f\\]/.test(value)) {
-    return 'Enter an absolute Linux directory, such as /home/dingxuan/nano-vllm.';
+    return 'Enter an absolute Linux directory, such as /home/YOUR_REMOTE_USER/project.';
   }
   return undefined;
 }
 
-async function getProjectPath(vscode, { loadProjectPath } = {}) {
+async function getProjectPath(vscode, { loadProjectPath, isolated } = {}) {
   const settings = vscode.workspace.getConfiguration('greatLakes');
   if (loadProjectPath) {
     const shared = await loadProjectPath();
@@ -15,19 +15,20 @@ async function getProjectPath(vscode, { loadProjectPath } = {}) {
       return shared;
     }
   }
-  let projectPath = settings.get('projectPath', '');
+  isolated ??= Boolean(settings.get('dataDirectory', ''));
+  let projectPath = isolated ? '' : settings.get('projectPath', '');
   if (!projectPath) {
     projectPath = await vscode.window.showInputBox({
       title: 'Open gl-compute Project',
       prompt: 'Absolute project directory on the allocated compute node',
-      placeHolder: '/home/dingxuan/nano-vllm',
+      placeHolder: '/home/YOUR_REMOTE_USER/project',
       ignoreFocusOut: true,
       validateInput: validateProjectPath,
     });
     if (projectPath === undefined) return undefined;
     const invalid = validateProjectPath(projectPath);
     if (invalid) throw new Error(invalid);
-    await settings.update('projectPath', projectPath, vscode.ConfigurationTarget.Global);
+    if (!isolated) await settings.update('projectPath', projectPath, vscode.ConfigurationTarget.Global);
   }
   const invalid = validateProjectPath(projectPath);
   if (invalid) throw new Error(`greatLakes.projectPath: ${invalid}`);

@@ -4,10 +4,15 @@
   "private": true,
   "type": "module",
   "description": "Great Lakes remote development CLI prototype",
-  "bin": { "gl-dev": "bin/gl-dev.js" },
+  "bin": {
+    "gl-dev": "bin/gl-dev.js"
+  },
   "scripts": {
     "gl-dev": "node bin/gl-dev.js",
-    "test": "node --test"
+    "test": "node --test",
+    "pretest": "node scripts/bundle-cli.cjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

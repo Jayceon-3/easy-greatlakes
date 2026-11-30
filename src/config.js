@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { dataDirectory } from './data-paths.js';
 
 export const DEFAULT_RESOURCES = Object.freeze({
   partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00',
@@ -40,6 +41,8 @@ export function resolveProjectPath(values, explicit) {
 }
 
 export function userConfigPath(home = homedir()) {
+  const directory = dataDirectory();
+  if (directory) return join(directory, 'config.json');
   return join(home, '.config', 'easy-greatlakes', 'config.json');
 }
 
@@ -49,7 +52,8 @@ export function loadConfiguration({ configPath, cwd = process.cwd(), home = home
   if (configPath !== undefined && (typeof configPath !== 'string' || !configPath)) throw new Error('Explicit config path must be a nonempty string.');
   const candidates = configPath !== undefined
     ? [{ kind: 'explicit', path: resolve(cwd, configPath) }]
-    : [{ kind: 'user', path: userConfigPath(home) }, { kind: 'repository', path: resolve(cwd, 'gl-dev.config.json') }];
+    : [{ kind: 'user', path: userConfigPath(home) },
+      ...(dataDirectory() ? [] : [{ kind: 'repository', path: resolve(cwd, 'gl-dev.config.json') }])];
   for (const source of candidates) {
     let text;
     try { text = files.readFileSync(source.path, 'utf8'); }

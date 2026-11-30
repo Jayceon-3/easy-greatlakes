@@ -11,7 +11,7 @@ const savePath = '/home/local/.config/easy-greatlakes/config.json';
 function fixture({ source = 'defaults', picks = ['account', 'projectPath', 'save', 'connect'], inputs = ['class_new', defaults.projectPath], confirmations = ['Save Defaults', 'Connect'], failure, onRequest, confirm, reloadSource } = {}) {
   let saved = source === 'defaults' ? null : { ...defaults };
   const calls = { requests: [], pickers: [], confirmations: [], errors: [], logs: [], opens: [], updates: [] };
-  const values = { wslDistribution: 'Ubuntu-22.04', wslUser: 'jason', wslRepositoryPath: '/home/jason/easy-greatlakes', projectPath: '/legacy/folder' };
+  const values = { wslDistribution: 'Ubuntu-22.04', wslUser: 'jason', cliDirectory: '/home/jason/easy-greatlakes', projectPath: '/legacy/folder' };
   const settings = { get: (key, fallback) => values[key] ?? fallback, update: async (...args) => calls.updates.push(args) };
   const vscode = {
     ConfigurationTarget: { Global: 1 },
@@ -39,8 +39,8 @@ function fixture({ source = 'defaults', picks = ['account', 'projectPath', 'save
     Uri: { from: parts => ({ ...parts, toString: () => parts.path }) },
     commands: { executeCommand: async (...args) => calls.opens.push(args) },
   };
-  const run = createConnectProject(vscode, { appendLine: text => calls.logs.push(text) }, { bridge: async (_v, selected, _o, options) => {
-    calls.requests.push({ ...options, user: selected.get('wslUser'), repository: selected.get('wslRepositoryPath') });
+  const run = createConnectProject(vscode, { appendLine: text => calls.logs.push(text) }, { resolve: async settings => settings, bridge: async (_v, selected, _o, options) => {
+    calls.requests.push({ ...options, user: selected.get('wslUser'), repository: selected.get('cliDirectory') });
     onRequest?.(options, values);
     if (failure?.(options, calls)) throw new Error('Simulated configuration error');
     if (options.action === 'configure-read') return {

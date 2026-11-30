@@ -8,7 +8,7 @@ const snapshot = { config: defaults, source: { kind: 'repository', path: '/repo/
 
 function fixture({ picks = ['continue', 'save'], inputs = [], confirmations = ['Save Defaults'], bridge, updateError } = {}) {
   const calls = { actions: [], inputs: [], confirmations: [], updates: [], errors: [], info: [], logs: [], settings: [] };
-  const values = { wslDistribution: 'Ubuntu-22.04', wslUser: 'jason', wslRepositoryPath: '/home/jason/easy-greatlakes' };
+  const values = { wslDistribution: 'Ubuntu-22.04', wslUser: 'jason', cliDirectory: '/home/jason/easy-greatlakes' };
   const vscode = {
     ConfigurationTarget: { Global: 1 },
     workspace: { getConfiguration: () => ({
@@ -29,9 +29,9 @@ function fixture({ picks = ['continue', 'save'], inputs = [], confirmations = ['
       showInformationMessage: async message => calls.info.push(message),
     },
   };
-  const run = createConfigure(vscode, { appendLine: text => calls.logs.push(text) }, { bridge: async (_vscode, settings, _output, options) => {
+  const run = createConfigure(vscode, { appendLine: text => calls.logs.push(text) }, { resolve: async settings => settings, bridge: async (_vscode, settings, _output, options) => {
     calls.actions.push(options);
-    calls.settings.push({ user: settings.get('wslUser'), repository: settings.get('wslRepositoryPath') });
+    calls.settings.push({ user: settings.get('wslUser'), repository: settings.get('dataDirectory') });
     assert.equal(calls.updates.length, 0, 'settings must be saved only after CLI config');
     if (bridge) return bridge(options, calls);
     if (options.action === 'configure-read') return structuredClone(snapshot);
@@ -74,10 +74,10 @@ test('Back to Editing retains changes, input cancellation retains values and pro
 });
 
 test('environment changes are frozen across CLI calls and persisted only after successful save', async () => {
-  const f = fixture({ picks: ['wslUser', 'wslRepositoryPath', 'continue', 'save'], inputs: ['another_user', '/tmp/another repo'] });
+  const f = fixture({ picks: ['wslUser', 'dataDirectory', 'continue', 'save'], inputs: ['another_user', '/tmp/another repo'] });
   await f.run();
   assert.ok(f.calls.settings.every(value => value.user === 'another_user' && value.repository === '/tmp/another repo'));
-  assert.deepEqual(f.calls.updates, [['wslUser', 'another_user', 1], ['wslRepositoryPath', '/tmp/another repo', 1]]);
+  assert.deepEqual(f.calls.updates, [['wslUser', 'another_user', 1], ['dataDirectory', '/tmp/another repo', 1]]);
 });
 
 test('CLI validation failure returns to editing without attempting save', async () => {

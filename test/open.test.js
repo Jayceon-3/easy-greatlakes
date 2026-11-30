@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { main } from '../src/cli.js';
 import { readProjectPath, openProject } from '../src/open.js';
 const require = createRequire(import.meta.url);
+const testEnvironment = require('./fixtures/environment.cjs');
 const { getProjectPath } = require('../vscode-extension/open-project.cjs');
 const { buildRequest, runWslConnect } = require('../vscode-extension/wsl-connect.cjs');
 
@@ -103,7 +104,7 @@ test('missing path is rejected before allocating; window failure retains job and
   }), 2);
   const errors = [];
   let connects = 0;
-  assert.equal(await main(['connect', '--open', '--project-path', '/project', '--json'], {
+  assert.equal(await main(['connect', '--config', 'test/fixtures/resources.json', '--open', '--project-path', '/project', '--json'], {
     runConnect: async () => { connects++; return { jobId: '12345', ready: true, node: 'gl1504' }; },
     updateSsh: () => ({ path: '/tmp/config' }), prepareSsh: () => ({ ready: true }),
     openWindow: () => { throw new Error('code missing'); }, out: () => assert.fail('must not print success'), err: text => errors.push(text),
@@ -116,21 +117,21 @@ test('missing path is rejected before allocating; window failure retains job and
 });
 
 test('extension prefers shared JSON project path and preserves legacy setting fallback', async () => {
-  const vscode = { workspace: { getConfiguration: () => ({ get: () => '/legacy' }) } };
+  const vscode = { workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'projectPath' ? '/legacy' : fallback }) } };
   assert.equal(await getProjectPath(vscode, { loadProjectPath: async () => '/shared' }), '/shared');
   assert.equal(await getProjectPath(vscode, { loadProjectPath: async () => null }), '/legacy');
   await assert.rejects(getProjectPath(vscode, { loadProjectPath: async () => 'relative' }), /projectPath/);
 });
 
 test('project bridge uses only open dry-run and validates null/shared project paths', async () => {
-  const settings = { get: (_key, fallback) => fallback };
+  const settings = testEnvironment;
   const request = buildRequest(settings, undefined, { action: 'project' });
   assert.match(request.script, /open --dry-run --json/);
   assert.doesNotMatch(request.script, /--prepare-ssh|connect --json|read -r/);
   for (const projectPath of [null, '/shared', 'relative']) {
     const vscode = { window: { createTerminal: () => ({ show: () => assert.fail('preview should remain hidden') }), onDidCloseTerminal: () => ({ dispose() {} }) } };
     const task = runWslConnect(vscode, settings, { appendLine() {} }, {
-      action: 'project', platform: 'win32', prepare: async () => {},
+      action: 'project', platform: 'win32', ensureRuntime: async settings => settings, prepare: async () => {},
       files: { readFile: async path => path.endsWith('\\exit') ? '0' : JSON.stringify({ projectPath }), rm: async () => {} },
     });
     if (projectPath === 'relative') await assert.rejects(task, /Invalid CLI project/);

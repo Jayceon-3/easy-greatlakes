@@ -42,6 +42,7 @@ Query the current user's Slurm queue using existing SSH settings and normal Okta
 connect displays requested resources, submits/reuses a managed job, waits for its node, and updates gl-compute HostName.
 Resource precedence: built-in defaults < --config file < command-line resource flags.
 Config file selection: explicit --config > ~/.config/easy-greatlakes/config.json > ./gl-dev.config.json.
+EASY_GREATLAKES_DATA_DIR selects separate config.json and state/ directories and disables implicit user/repository config fallback.
 If neither implicit config exists, interactive connect opens Configure, saves user defaults, then continues.
 Non-interactive/JSON connect requires configuration first: run gl-dev configure in a terminal.
 --dry-run prints validated resources and exits without SSH or job/state changes.
@@ -202,7 +203,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
           noWait: values['no-wait'], stateDir: values['state-dir'], pollInterval, waitTimeout,
         }, values.json, { run: runConnect, updateSsh, prepareSsh, openWindow, out, err });
       };
-      if (loaded.source.kind === 'defaults' && !values['dry-run']) {
+      if ((loaded.source.kind === 'defaults' || (values.config === undefined && !loaded.values.account)) && !values['dry-run']) {
         return firstRunConnect({ json: values.json, interactive }, { runConfigure, read, proceed, out, err });
       }
       return proceed(loaded);
@@ -241,11 +242,11 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
 async function firstRunConnect({ json, interactive }, { runConfigure, read, proceed, out, err }) {
   const report = (code, message) => err(json ? JSON.stringify({ error: { code, message } }) : `Connect setup failed: ${message}`);
   if (json || !interactive) {
-    report('CONFIGURATION_REQUIRED', 'No user or repository configuration was found. Run node bin/gl-dev.js configure in an interactive WSL terminal, then retry connect.');
+    report('CONFIGURATION_REQUIRED', 'No complete user or repository configuration was found. Run node bin/gl-dev.js configure in an interactive WSL terminal, then retry connect.');
     return 1;
   }
   try {
-    err('No user or repository configuration was found. Set your defaults before connecting. Saving writes ~/.config/easy-greatlakes/config.json, then this connection continues. Connection flags apply only to this invocation.');
+    err('No complete user or repository configuration was found. Set your defaults before connecting. Saving writes the selected environment’s user configuration file, then this connection continues. Connection flags apply only to this invocation.');
     const saved = await runConfigure({}, { print: err });
     if (!saved.saved) {
       out('Connect cancelled; no configuration was saved and no connection was started.');

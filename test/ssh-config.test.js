@@ -127,7 +127,7 @@ test('parallel writers are locked without changing the original', t => {
 test('ready CLI connect updates an explicit config and reports backup in JSON', async t => {
   const { path } = fixture(t);
   const stdout = [];
-  const code = await main(['connect', '--ssh-config', path, '--json'], {
+  const code = await main(['connect', '--config', 'test/fixtures/resources.json', '--ssh-config', path, '--json'], {
     out: value => stdout.push(value), err: () => {},
     runConnect: async () => ({ ready: true, jobId: '12345', state: 'RUNNING', node: 'gl1504' }),
   });
@@ -139,7 +139,7 @@ test('ready CLI connect updates an explicit config and reports backup in JSON', 
 
 test('pending and skipped updates never touch SSH config', async () => {
   for (const [ready, flags] of [[false, []], [true, ['--skip-ssh-update']]]) {
-    const code = await main(['connect', ...flags], {
+    const code = await main(['connect', '--config', 'test/fixtures/resources.json', ...flags], {
       out: () => {}, err: () => {},
       runConnect: async () => ({ ready, jobId: '12345', node: ready ? 'gl1504' : null }),
       updateSsh: () => assert.fail('must not update'),
@@ -150,7 +150,7 @@ test('pending and skipped updates never touch SSH config', async () => {
 
 test('config update failure reports retained allocation and recovery', async () => {
   const stderr = [];
-  const code = await main(['connect', '--json'], {
+  const code = await main(['connect', '--config', 'test/fixtures/resources.json', '--json'], {
     out: () => assert.fail('must not report success'), err: value => stderr.push(value),
     runConnect: async () => ({ ready: true, jobId: '12345', node: 'gl1504' }),
     updateSsh: () => { throw new Error('Permission denied'); },

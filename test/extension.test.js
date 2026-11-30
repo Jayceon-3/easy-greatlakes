@@ -13,7 +13,7 @@ function fixture({ path = '/home/dingxuan/nano-vllm', input, installed = true, o
     workspace: { getConfiguration: section => {
       assert.equal(section, 'greatLakes');
       return {
-        get: (key) => { assert.equal(key, 'projectPath'); return path; },
+        get: (key, fallback) => { if (key === 'dataDirectory') return fallback; assert.equal(key, 'projectPath'); return path; },
         update: async (...args) => { if (updateError) throw updateError; calls.updates.push(args); },
       };
     } },

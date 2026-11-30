@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
+const testEnvironment = require('./fixtures/environment.cjs');
 const { createReleaseResources } = require('../vscode-extension/release-resources.cjs');
 const { buildRequest, runWslConnect } = require('../vscode-extension/wsl-connect.cjs');
 const job = { host: 'gl-login', found: true, jobId: '12345', jobName: `gldev-${'a'.repeat(24)}`, state: 'RUNNING', node: 'gl1504' };
@@ -10,7 +11,7 @@ function fixture({ confirm = 'Release Resources', lookup = job, result = { jobId
   const calls = { actions: [], warnings: [], info: [], errors: [], logs: [] };
   let distribution = 'Ubuntu-22.04';
   const vscode = {
-    workspace: { getConfiguration: () => ({ get: key => key === 'wslDistribution' ? distribution : undefined }) },
+    workspace: { getConfiguration: () => ({ get: key => key === 'wslDistribution' ? distribution : testEnvironment.get(key) }) },
     window: {
       showWarningMessage: async (...args) => { calls.warnings.push(args); distribution = 'Changed-During-Confirmation'; return confirm; },
       showInformationMessage: async text => calls.info.push(text),
@@ -18,6 +19,7 @@ function fixture({ confirm = 'Release Resources', lookup = job, result = { jobId
     },
   };
   const run = createReleaseResources(vscode, { appendLine: text => calls.logs.push(text) }, {
+    resolve: async settings => settings,
     bridge: async (_v, settings, _o, request) => {
       assert.equal(settings.get('wslDistribution'), 'Ubuntu-22.04');
       calls.actions.push(request);
@@ -79,13 +81,15 @@ test('repeated clicks cannot create multiple confirmation or cancellation flows'
   let resolve;
   let lookups = 0;
   const vscode = {
-    workspace: { getConfiguration: () => ({ get: () => undefined }) },
+    workspace: { getConfiguration: () => testEnvironment },
     window: { showInformationMessage() {}, showWarningMessage: async () => undefined, showErrorMessage: text => assert.fail(text) },
   };
   const run = createReleaseResources(vscode, { appendLine() {} }, {
+    resolve: async settings => settings,
     bridge: () => { lookups++; return new Promise(done => { resolve = done; }); },
   });
   const first = run();
+  await new Promise(resolve => setImmediate(resolve));
   await run();
   assert.equal(lookups, 1);
   resolve(job);
@@ -93,7 +97,7 @@ test('repeated clicks cannot create multiple confirmation or cancellation flows'
 });
 
 test('stop launcher requires an explicit valid JobID and has no connect side effects', () => {
-  const settings = { get: (_key, fallback) => fallback };
+  const settings = testEnvironment;
   for (const expectedJobId of [undefined, '', '1; rm anything', '-1']) {
     assert.throws(() => buildRequest(settings, undefined, { action: 'stop', expectedJobId }));
   }
@@ -151,8 +155,8 @@ test('bridge validates status and stop results separately from connect results',
       ] } }, false],
   ]) {
     const vscode = { window: { createTerminal: () => ({ show() {} }), onDidCloseTerminal: () => ({ dispose() {} }) } };
-    const task = runWslConnect(vscode, { get: (_key, fallback) => fallback }, { appendLine() {} }, {
-      action, expectedJobId: '12345', platform: 'win32', prepare: async () => {},
+    const task = runWslConnect(vscode, testEnvironment, { appendLine() {} }, {
+      action, expectedJobId: '12345', platform: 'win32', ensureRuntime: async settings => settings, prepare: async () => {},
       files: { readFile: async path => path.endsWith('\\exit') ? '0' : JSON.stringify(result), rm: async () => {} },
     });
     if (valid) assert.deepEqual(await task, result);

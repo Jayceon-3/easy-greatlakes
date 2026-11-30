@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const require = createRequire(import.meta.url);
+const testEnvironment = require('./fixtures/environment.cjs');
 const { createConnectProject, buildRequest } = require('../vscode-extension/wsl-connect.cjs');
 const defaults = { account: 'example', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' };
 const ready = { host: 'gl-login', jobId: '12345', state: 'RUNNING', ready: true, node: 'gl1504' };
@@ -14,7 +15,7 @@ function fixture({ picks = ['connect'], inputs = [], confirmations = ['Connect']
   const calls = { requests: [], warnings: [], errors: [], opens: [], menus: [] };
   const vscode = {
     extensions: { getExtension: () => ({}) },
-    workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'projectPath' ? '/home/example/project' : fallback }) },
+    workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'projectPath' ? '/home/example/project' : testEnvironment.get(key, fallback) }) },
     window: {
       showQuickPick: async items => {
         calls.menus.push(items);
@@ -29,7 +30,7 @@ function fixture({ picks = ['connect'], inputs = [], confirmations = ['Connect']
     Uri: { from: parts => ({ ...parts, toString: () => parts.path }) },
     commands: { executeCommand: async (...args) => calls.opens.push(args) },
   };
-  const run = createConnectProject(vscode, { appendLine() {} }, { bridge: async (_v, _s, _o, options) => {
+  const run = createConnectProject(vscode, { appendLine() {} }, { resolve: async settings => settings, bridge: async (_v, _s, _o, options) => {
     calls.requests.push(options);
     if (failure?.(options)) throw new Error('Simulated CLI failure');
     if (options.action === 'configure-read') return { config: { ...defaults }, source: { kind: 'user' } };
@@ -110,7 +111,7 @@ test('cancelling during configuration load ignores a late reply', async () => {
     workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'projectPath' ? '/project' : fallback }) },
     window: { showErrorMessage() {}, showInformationMessage() {}, showQuickPick: () => assert.fail('late read must not show picker') },
   };
-  const run = createConnectProject(vscode, { appendLine() {} }, { bridge: () => new Promise(resolve => { finish = resolve; }) });
+  const run = createConnectProject(vscode, { appendLine() {} }, { resolve: async settings => settings, bridge: () => new Promise(resolve => { finish = resolve; }) });
   const task = run();
   await new Promise(resolve => setImmediate(resolve));
   run.cancel(); await task;
@@ -123,7 +124,7 @@ test('resource launcher passes exact CLI arguments without reuse-managed or shel
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(join(directory, 'bin'));
   writeFileSync(join(directory, 'bin/gl-dev.js'), 'process.stdout.write(JSON.stringify(process.argv.slice(2)));');
-  const settings = { get: (key, fallback) => key === 'wslRepositoryPath' ? directory : fallback };
+  const settings = { get: (key, fallback) => key === 'cliDirectory' ? directory : testEnvironment.get(key, fallback) };
   const request = buildRequest(settings, undefined, { resources: defaults, expectedJobId: '12345' });
   const resultDir = request.scriptPath.slice(0, -'/run.sh'.length);
   t.after(() => rmSync(resultDir, { recursive: true, force: true }));

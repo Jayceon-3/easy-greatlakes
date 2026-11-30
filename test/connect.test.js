@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { connect, readConnectConfig, buildSubmitCommand } from '../src/connect.js';
 import { main } from '../src/cli.js';
 
-const config = readConnectConfig('gl-dev.config.json');
+const config = readConnectConfig('test/fixtures/resources.json');
 function fixture(t) {
   const stateDir = mkdtempSync(join(tmpdir(), 'gl-connect-'));
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
@@ -28,7 +28,7 @@ function queue(state, status = 'RUNNING') {
 }
 
 test('default resources match the confirmed 3-hour preset', () => {
-  assert.deepEqual(config, { account: 'eecs442f26_class', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' });
+  assert.deepEqual(config, { account: 'test_class', partition: 'spgpu', gpus: 1, cpus: 4, memory: '24G', time: '03:00:00' });
 });
 
 test('submission saves intent before SSH and returns allocated node; rerun reuses it', async t => {
@@ -167,7 +167,7 @@ test('generated submission command quotes shell arguments and preserves defaults
 
 test('CLI connect supports JSON and sends progress to stderr', async () => {
   const stdout = [], stderr = [];
-  const code = await main(['connect', '--config', 'gl-dev.config.json', '--json', '--no-wait'], {
+  const code = await main(['connect', '--config', 'test/fixtures/resources.json', '--json', '--no-wait'], {
     out: line => stdout.push(line), err: line => stderr.push(line),
     runConnect: async (options, { progress }) => {
       assert.equal(options.config.time, '03:00:00');
@@ -216,7 +216,7 @@ test('invalid configuration and polling options fail before connect execution', 
     assert.throws(() => readConnectConfig(path));
   }
   let called = false;
-  const result = await main(['connect', '--poll-interval', '1'], {
+  const result = await main(['connect', '--config', 'test/fixtures/resources.json', '--poll-interval', '1'], {
     err: () => {}, runConnect: () => { called = true; },
   });
   assert.equal(result, 2);
@@ -304,7 +304,7 @@ test('confirmed retry cannot bypass query errors or a different saved request', 
 
 test('CLI forwards exact confirmed request names and rejects invalid recovery flags', async () => {
   const request = `gldev-${'a'.repeat(24)}`;
-  assert.equal(await main(['connect', '--retry-unsubmitted', request], {
+  assert.equal(await main(['connect', '--config', 'test/fixtures/resources.json', '--retry-unsubmitted', request], {
     runConnect: async options => {
       assert.equal(options.retryUnsubmitted, request);
       return { jobId: '12345', state: 'PENDING', ready: false };
@@ -375,7 +375,7 @@ test('reuse-managed never falls back on failed queries or invalid saved resource
 });
 
 test('CLI reuse-managed forwards preference and rejects conflicting flags', async () => {
-  assert.equal(await main(['connect', '--reuse-managed'], {
+  assert.equal(await main(['connect', '--config', 'test/fixtures/resources.json', '--reuse-managed'], {
     runConnect: async options => {
       assert.equal(options.reuseManaged, true);
       return { jobId: '12345', state: 'PENDING', ready: false };

@@ -1,23 +1,18 @@
 const { FIELDS, validateResourceInput } = require('./resource-editor.cjs');
 const { validateProjectPath } = require('./open-project.cjs');
 
-const STARTUP = [
-  ['wslDistribution', 'WSL distribution', 'Ubuntu-22.04'],
-  ['wslUser', 'WSL user', 'jason'],
-  ['wslRepositoryPath', 'CLI repository in WSL', '/home/jason/easy-greatlakes'],
-];
+const { ENVIRONMENT_FIELDS: STARTUP, environmentValues, resolveEnvironment, validateEnvironment } = require('./environment.cjs');
 const CONFIG_FIELDS = [...FIELDS, { key: 'projectPath', label: 'Remote project directory', hint: 'Absolute remote Linux directory; leave empty to use the existing VS Code path setting' }];
 
 function validateStartup(key, value) {
-  if (typeof value !== 'string') return 'Enter a value.';
-  if (key === 'wslRepositoryPath') return validateProjectPath(value);
-  if (key === 'wslDistribution' ? !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value) : !/^[a-z_][a-z0-9_-]*\$?$/.test(value)) return 'Enter a valid WSL distribution/user name.';
+  try { validateEnvironment({ [key]: value }, { allowEmpty: true }); }
+  catch (error) { return error.message; }
 }
 
-function createConfigure(vscode, output, { bridge } = {}) {
+function createConfigure(vscode, output, { bridge, resolve = resolveEnvironment } = {}) {
   const run = bridge ?? require('./wsl-connect.cjs').runWslConnect;
   let running = false;
-  return async ({ settings: connectionSettings, snapshot: initialSnapshot, signal, firstRun = false } = {}) => {
+  const runConfigure = async ({ settings: connectionSettings, snapshot: initialSnapshot, signal, firstRun = false } = {}) => {
     const cancelled = () => ({ saved: false, cancelled: true });
     if (signal?.aborted) return cancelled();
     if (running) { void vscode.window.showInformationMessage('Great Lakes Configure is already running.'); return; }
@@ -25,14 +20,14 @@ function createConfigure(vscode, output, { bridge } = {}) {
     let savedPath;
     try {
       const configuration = vscode.workspace.getConfiguration('greatLakes');
-      const initial = Object.fromEntries(STARTUP.map(([key, _label, fallback]) => [key, (connectionSettings ?? configuration).get(key, fallback)]));
+      const initial = environmentValues(connectionSettings ?? configuration);
       const startup = { ...initial };
       // Automatic setup uses the environment already selected for Connect.
       // The standalone command still allows changing WSL startup settings.
       for (; !firstRun;) {
         const choice = await vscode.window.showQuickPick([
           { label: 'Continue to default configuration', action: 'continue' },
-          ...STARTUP.map(([key, label]) => ({ label, key, description: startup[key] })),
+          ...STARTUP.map(([key, label]) => ({ label, key, description: startup[key] || (key === 'dataDirectory' ? '(normal configuration/state)' : '(discover automatically)') })),
         ], { title: 'Great Lakes — Configure WSL environment', ignoreFocusOut: true, placeHolder: 'Use the current environment or edit it. No settings are saved yet.' });
         if (signal?.aborted || !choice) return cancelled();
         if (choice.action === 'continue') break;
@@ -45,7 +40,10 @@ function createConfigure(vscode, output, { bridge } = {}) {
         if (invalid) { void vscode.window.showErrorMessage(invalid); continue; }
         startup[entry[0]] = value;
       }
-      const settings = { get: (key, fallback) => startup[key] ?? fallback };
+      const edited = { ...startup };
+      const settings = await resolve({ get: (key, fallback) => startup[key] ?? fallback });
+      if (signal?.aborted) return cancelled();
+      Object.assign(startup, environmentValues(settings));
       const invoke = (action, payload) => run(vscode, settings, output, { action, payload, ...(signal ? { signal } : {}), maxWaitMs: 30000 });
       let snapshot = initialSnapshot ?? await invoke('configure-read');
       if (signal?.aborted) return cancelled();
@@ -66,7 +64,7 @@ function createConfigure(vscode, output, { bridge } = {}) {
           if (validated.savePath !== snapshot.savePath) throw new Error('Configuration destination changed; reload before saving.');
           const confirmation = await vscode.window.showWarningMessage('Save Great Lakes defaults?', {
             modal: true,
-            detail: `WSL: ${startup.wslDistribution} / ${startup.wslUser}\nCLI: ${startup.wslRepositoryPath}\nSource: ${snapshot.source.kind} (${snapshot.source.path ?? 'built-in defaults'})\nSave to: ${snapshot.savePath}\n\n${CONFIG_FIELDS.map(field => `${field.label}: ${validated.config[field.key] ?? '(not set)'}`).join('\n')}\n\nThis saves defaults for future connections. Existing jobs and SSH settings are unchanged.${firstRun ? '\nAfter saving, Connect continues to resource review and connection confirmation.' : ''}`,
+            detail: `WSL: ${startup.wslDistribution} / ${startup.wslUser}\nCLI: bundled with this extension (installed automatically in WSL)\nSource: ${snapshot.source.kind} (${snapshot.source.path ?? 'built-in defaults'})\nSave to: ${snapshot.savePath}\n\n${CONFIG_FIELDS.map(field => `${field.label}: ${validated.config[field.key] ?? '(not set)'}`).join('\n')}\n\nThis saves defaults for future connections. Resource defaults do not change existing jobs.${firstRun ? '\nAfter saving, Connect continues to resource review and connection confirmation.' : ''}`,
           }, 'Save Defaults', 'Back to Editing');
           if (signal?.aborted) return cancelled();
           if (confirmation === 'Back to Editing') continue;
@@ -76,7 +74,7 @@ function createConfigure(vscode, output, { bridge } = {}) {
           if (saved.saved !== true || saved.path !== snapshot.savePath) throw new Error('Unexpected configuration save result; inspect configure --show.');
           savedPath = saved.path;
           // Bootstrap settings are persisted only after explicit save succeeds.
-          for (const [key] of STARTUP) if (startup[key] !== initial[key]) await configuration.update(key, startup[key], vscode.ConfigurationTarget.Global);
+          for (const [key] of STARTUP) if (edited[key] !== initial[key]) await configuration.update(key, edited[key], vscode.ConfigurationTarget.Global);
           output.appendLine(`Configuration saved: ${saved.path}${saved.backupPath ? `; backup: ${saved.backupPath}` : ''}`);
           void vscode.window.showInformationMessage(`Great Lakes defaults saved: ${saved.path}`);
           return { ...saved, settings };
@@ -99,6 +97,7 @@ function createConfigure(vscode, output, { bridge } = {}) {
       return { saved: false, error };
     } finally { running = false; }
   };
+  return runConfigure;
 }
 
 async function ensureConnectionConfiguration(vscode, settings, output, { bridge, configure, signal } = {}) {
@@ -107,7 +106,7 @@ async function ensureConnectionConfiguration(vscode, settings, output, { bridge,
   if (signal?.aborted) return;
   const snapshot = await read();
   if (signal?.aborted) return;
-  if (snapshot.source.kind !== 'defaults') return snapshot;
+  if (snapshot.source.kind !== 'defaults' && snapshot.config.account) return snapshot;
   output.appendLine('No user or repository configuration was found. Configure defaults before connecting.');
   const wizard = configure ?? createConfigure(vscode, output, { bridge: run });
   const saved = await wizard({ firstRun: true, settings, snapshot, signal });

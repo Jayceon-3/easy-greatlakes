@@ -1,9 +1,12 @@
 node_modules/
 *.tgz
 *.vsix
+gl-dev.config.json
 .aws/
 .agents/
 .codex/
 .env
 .env.*
 !.env.example
+
+vscode-extension/cli-bundle/

@@ -3,7 +3,7 @@
   "displayName": "Great Lakes (Local Prototype)",
   "description": "Prepare a Great Lakes allocation through WSL and open its project with Remote SSH.",
   "publisher": "easy-greatlakes-local",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "UNLICENSED",
   "engines": {
     "vscode": "^1.85.0"
@@ -67,27 +67,30 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Fallback absolute Linux project directory on gl-compute. projectPath from the effective CLI configuration (user config before repository config) takes precedence. If both are empty, the extension asks and saves this User setting."
+          "description": "Fallback remote project directory. Saved CLI projectPath takes precedence."
         },
         "greatLakes.wslDistribution": {
           "type": "string",
-          "default": "Ubuntu-22.04",
+          "default": "",
           "scope": "machine",
-          "description": "WSL distribution used by the existing gl-dev CLI and Windows SSH wrapper."
+          "description": "WSL distribution. Empty uses the default distribution discovered by wsl.exe."
         },
         "greatLakes.wslUser": {
           "type": "string",
-          "default": "jason",
+          "default": "",
           "scope": "machine",
-          "description": "WSL user owning the existing SSH configuration and gl-dev job state."
+          "description": "Local WSL user. Empty uses the default user for the selected distribution."
         },
-        "greatLakes.wslRepositoryPath": {
+        "greatLakes.dataDirectory": {
           "type": "string",
-          "default": "/home/jason/easy-greatlakes",
+          "default": "",
           "scope": "machine",
-          "description": "Absolute repository path in WSL. The extension executes bin/gl-dev.js from this checkout; the CLI selects user configuration before the repository gl-dev.config.json."
+          "description": "Optional absolute WSL directory for separate config.json and state/. When set, user/repository configuration and normal job state are not loaded. SSH settings and remote allocations are still shared."
         }
       }
     }
+  },
+  "scripts": {
+    "vscode:prepublish": "node ../scripts/bundle-cli.cjs"
   }
 }

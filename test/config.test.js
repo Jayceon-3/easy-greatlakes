@@ -9,6 +9,7 @@ import { readConnectConfig } from '../src/connect.js';
 import { readProjectPath } from '../src/open.js';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
+const testEnvironment = require('./fixtures/environment.cjs');
 const { buildRequest } = require('../vscode-extension/wsl-connect.cjs');
 const resources = { account: 'user_class', partition: 'spgpu', gpus: 2, cpus: 8, memory: '48G', time: '01:00:00', projectPath: '/home/example/project' };
 
@@ -121,7 +122,7 @@ test('CLI and extension launchers read the same user resources and project path'
   assert.equal(run(['connect', '--config', f.repoPath, '--dry-run', '--json']).account, 'repo_class');
   const before = fs.readFileSync(f.userPath, 'utf8');
   for (const action of ['config', 'project']) {
-    const request = buildRequest({ get: (key, fallback) => key === 'wslRepositoryPath' ? f.cwd : fallback }, undefined, { action });
+    const request = buildRequest({ get: (key, fallback) => key === 'cliDirectory' ? f.cwd : testEnvironment.get(key, fallback) }, undefined, { action });
     const temp = request.scriptPath.slice(0, -'/run.sh'.length);
     t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
     const result = spawnSync('/bin/bash', ['-c', request.script], { env: { ...process.env, HOME: f.home }, encoding: 'utf8', timeout: 5000 });

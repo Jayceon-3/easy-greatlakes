@@ -7,7 +7,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import { buildRecordedSubmission } from '../src/remote-submission.js';
 import { buildSubmitCommand, connect, readConnectConfig } from '../src/connect.js';
 
-const config = readConnectConfig('gl-dev.config.json');
+const config = readConnectConfig('test/fixtures/resources.json');
 const name = `gldev-${'a'.repeat(24)}`;
 function fixture(t, source = 'echo call >> "$HOME/count"\nprintf "12345\\n"') {
   const home = mkdtempSync(join(tmpdir(), 'gl-receipt-'));

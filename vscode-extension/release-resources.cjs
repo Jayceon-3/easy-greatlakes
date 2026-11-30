@@ -1,6 +1,7 @@
+const { environmentValues, frozenSettings, resolveEnvironment } = require('./environment.cjs');
 const { runWslConnect } = require('./wsl-connect.cjs');
 
-function createReleaseResources(vscode, output, { bridge = runWslConnect } = {}) {
+function createReleaseResources(vscode, output, { bridge = runWslConnect, resolve = resolveEnvironment } = {}) {
   let running = false;
   return async function releaseResources() {
     if (running) {
@@ -11,8 +12,8 @@ function createReleaseResources(vscode, output, { bridge = runWslConnect } = {})
     try {
       // Freeze the target environment across lookup, confirmation and stop.
       const configuration = vscode.workspace.getConfiguration('greatLakes');
-      const snapshot = Object.fromEntries(['wslDistribution', 'wslUser', 'wslRepositoryPath'].map(key => [key, configuration.get(key)]));
-      const settings = { get: (key, fallback) => snapshot[key] ?? fallback };
+      const snapshot = environmentValues(configuration);
+      const settings = await resolve(frozenSettings(snapshot));
       const job = await bridge(vscode, settings, output, { action: 'status' });
       if (!job.found) {
         void vscode.window.showInformationMessage(job.state === 'SUBMISSION_UNKNOWN'
@@ -23,7 +24,7 @@ function createReleaseResources(vscode, output, { bridge = runWslConnect } = {})
       if (!/^[1-9]\d*$/.test(job.jobId ?? '')) throw new Error('Invalid managed JobID. No cancellation was sent.');
       const confirm = await vscode.window.showWarningMessage(
         `Release Great Lakes job ${job.jobId}?`,
-        { modal: true, detail: `Node: ${job.node ?? 'not allocated'}\nState: ${job.state}\nWSL: ${settings.get('wslDistribution', 'Ubuntu-22.04')} / ${settings.get('wslUser', 'jason')}\nThis cancels the allocation and terminates processes within it. After release is confirmed, it exits the gl-compute and gl-login SSH masters. All sessions sharing those connections will disconnect.` },
+        { modal: true, detail: `Node: ${job.node ?? 'not allocated'}\nState: ${job.state}\nWSL: ${settings.get('wslDistribution') || '(default distribution)'} / ${settings.get('wslUser') || '(default WSL user)'}\nThis cancels the allocation and terminates processes within it. After release is confirmed, it exits the gl-compute and gl-login SSH masters. All sessions sharing those connections will disconnect.` },
         'Release Resources',
       );
       if (confirm !== 'Release Resources') return;

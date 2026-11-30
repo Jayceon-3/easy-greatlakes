@@ -27,7 +27,7 @@ function fixture(bridge = async () => running) {
     bridge: async (...args) => { calls.queries.push(args[3]); return bridge(...args); },
     now: () => new Date('2026-11-20T12:00:00Z'),
   });
-  return { status, item, calls, vscode, settings, change: () => { values.wslUser = 'different'; changed({ affectsConfiguration: key => key === 'greatLakes.wslUser' }); } };
+  return { status, item, calls, vscode, settings, change: (field = 'wslUser') => { values[field] = 'different'; changed({ affectsConfiguration: key => key === `greatLakes.${field}` }); } };
 }
 
 test('startup shows a clickable unqueried status bar without contacting WSL', () => {
@@ -128,7 +128,7 @@ test('activation registers Show Job Status and disposes the status item', () => 
   f.vscode.commands = { registerCommand: (name, command) => { registered.set(name, command); return { dispose() {} }; } };
   const original = Module._load;
   Module._load = function(name, ...args) { return name === 'vscode' ? f.vscode : original.call(this, name, ...args); };
-  const context = { subscriptions: [] };
+  const context = { globalStorageUri: { fsPath: '/tmp/test-extension-storage' }, subscriptions: [] };
   try { require('../vscode-extension/extension.cjs').activate(context); }
   finally { Module._load = original; }
   assert.ok(registered.has('greatLakes.showJobStatus'));
@@ -136,4 +136,13 @@ test('activation registers Show Job Status and disposes the status item', () => 
   assert.equal(registered.size, 6);
   assert.equal(f.item.visible, true);
   for (const entry of context.subscriptions) entry.dispose?.();
+});
+
+test('switching configuration/state directory invalidates the previous status snapshot', async () => {
+  const f = fixture();
+  await f.status.show();
+  assert.match(f.item.text, /12345/);
+  f.change('dataDirectory');
+  assert.match(f.item.text, /Not checked/);
+  f.status.dispose();
 });
