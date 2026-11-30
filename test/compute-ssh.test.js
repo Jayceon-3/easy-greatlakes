@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareComputeSsh } from '../src/compute-ssh.js';
+import { prepareComputeSsh as actualPrepareComputeSsh } from '../src/compute-ssh.js';
 import { main } from '../src/cli.js';
+
+// Socket/authentication unit tests isolate the transport probe, covered separately.
+function prepareComputeSsh(options, dependencies) {
+  return actualPrepareComputeSsh(options, { recover: () => {}, ...dependencies });
+}
 
 const options = { node: 'gl1502', timeout: 120 };
 const config = 'hostname gl1502\ncontrolmaster auto\ncontrolpath /home/jason/.ssh/cm-token\ncontrolpersist 1800\n';
@@ -230,7 +235,7 @@ test('alternate SSH configuration is passed to both inspection and authenticatio
 
 test('CLI prepares compute SSH only after ready allocation and successful SSH update', async () => {
   const order = [], stdout = [];
-  const code = await main(['connect', '--json', '--prepare-ssh'], {
+  const code = await main(['connect', '--config', 'test/fixtures/resources.json', '--json', '--prepare-ssh'], {
     out: line => stdout.push(line), err: () => {},
     runConnect: async () => { order.push('connect'); return { jobId: '12345', ready: true, node: 'gl1502' }; },
     updateSsh: () => { order.push('update'); return { node: 'gl1502', path: '/tmp/config' }; },
@@ -243,7 +248,7 @@ test('CLI prepares compute SSH only after ready allocation and successful SSH up
 
 test('CLI reports retained allocation on authentication failure and disallows skipping SSH update', async () => {
   const stderr = [];
-  const code = await main(['connect', '--json', '--prepare-ssh'], {
+  const code = await main(['connect', '--config', 'test/fixtures/resources.json', '--json', '--prepare-ssh'], {
     out: () => assert.fail('must not emit success'), err: line => stderr.push(line),
     runConnect: async () => ({ jobId: '12345', ready: true, node: 'gl1502' }),
     updateSsh: () => ({ node: 'gl1502', path: '/tmp/config' }),
@@ -251,5 +256,5 @@ test('CLI reports retained allocation on authentication failure and disallows sk
   });
   assert.equal(code, 1);
   assert.match(stderr.at(-1), /12345 remains allocated on gl1502/);
-  assert.equal(main(['connect', '--prepare-ssh', '--skip-ssh-update'], { err: () => {} }), 2);
+  assert.equal(main(['connect', '--config', 'test/fixtures/resources.json', '--prepare-ssh', '--skip-ssh-update'], { err: () => {} }), 2);
 });

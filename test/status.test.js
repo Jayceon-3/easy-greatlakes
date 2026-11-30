@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { queryStatus, parseQueue } from '../src/status.js';
+import { queryStatus as actualQueryStatus, parseQueue } from '../src/status.js';
 import { main } from '../src/cli.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// Existing queue tests model a host without a running multiplex master.
+function queryStatus(options, execute) {
+  return actualQueryStatus(options, (file, args, settings) =>
+    args.includes('-O') ? { status: 255 } : execute(file, args, settings));
+}
 
 const options = { jobId: '66262642', host: 'gl-login', timeout: 120 };
 const running = '66262642|RUNNING|gl1504|12:34|3:00:00|2:47:26|None';

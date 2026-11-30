@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, unlinkSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { runRemote, QueryError } from './ssh.js';
+import { recoverSshConnection, KEEPALIVE_ARGS } from './ssh-health.js';
 
 function removeStaleSocket(path, args, { execute, files, progress }) {
   // ssh -G expands ControlPath tokens. Never guess a path or remove other files.
@@ -32,7 +33,7 @@ function removeStaleSocket(path, args, { execute, files, progress }) {
   progress(`Removed stale SSH control socket: ${path}`);
 }
 
-export function prepareComputeSsh(options, { execute = spawnSync, remote = runRemote, progress = () => {}, files = { lstatSync, unlinkSync } } = {}) {
+export function prepareComputeSsh(options, { execute = spawnSync, remote = runRemote, progress = () => {}, files = { lstatSync, unlinkSync }, recover = recoverSshConnection } = {}) {
   if (!/^gl\d+$/.test(options.node)) throw new Error('Expected a single Great Lakes compute node.');
   const args = options.sshConfig ? ['-F', options.sshConfig] : [];
   const effective = execute('ssh', ['-G', '-T', ...args, 'gl-compute'], {
@@ -49,8 +50,9 @@ export function prepareComputeSsh(options, { execute = spawnSync, remote = runRe
     throw new QueryError('SSH_MULTIPLEX_REQUIRED', 'Enable ControlMaster auto, ControlPath ~/.ssh/cm-%C and ControlPersist 30m for gl-login/gl-compute before preparing the Remote SSH connection.');
   }
   removeStaleSocket(fields.get('controlpath'), args, { execute, files, progress });
+  recover({ ...options, host: 'gl-compute' }, execute);
   progress(`Authenticate gl-compute (${options.node}) in this WSL terminal. Verify any new host fingerprint against a trusted cluster record before accepting it.`);
-  const authenticate = () => execute('ssh', [...args, '-o', 'StrictHostKeyChecking=ask', '-MNf', 'gl-compute'], {
+  const authenticate = () => execute('ssh', [...args, ...KEEPALIVE_ARGS, '-o', 'StrictHostKeyChecking=ask', '-MNf', 'gl-compute'], {
     stdio: 'inherit', timeout: options.timeout * 1000, killSignal: 'SIGKILL',
   });
   let master = authenticate();

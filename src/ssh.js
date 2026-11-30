@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { recoverSshConnection, KEEPALIVE_ARGS } from './ssh-health.js';
 
 export class QueryError extends Error {
   constructor(code, message) {
@@ -10,6 +11,7 @@ export class QueryError extends Error {
 
 export function runRemote(options, script, execute = spawnSync) {
   const { host, timeout, sshConfig } = options;
+  recoverSshConnection(options, execute);
   const marker = `GLDEV_${randomUUID().replaceAll('-', '')}`;
   const command = [
     `printf '\\n${marker}_BEGIN\\n'`,
@@ -18,7 +20,7 @@ export function runRemote(options, script, execute = spawnSync) {
     `printf '\\n${marker}_END\\n'`,
     'exit "$gl_query_status"',
   ].join('; ');
-  const args = ['-T', '-o', 'ConnectTimeout=15', '-o', 'ConnectionAttempts=1'];
+  const args = ['-T', '-o', 'ConnectTimeout=15', '-o', 'ConnectionAttempts=1', ...KEEPALIVE_ARGS];
   if (sshConfig) args.push('-F', sshConfig);
   args.push(host, command);
   const result = execute('ssh', args, {
