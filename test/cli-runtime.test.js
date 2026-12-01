@@ -25,8 +25,12 @@ test('bundle matches extension version; concurrent installation is atomic and re
   const [first, second] = await Promise.all([installBundle(parent, bundle), installBundle(parent, bundle)]);
   assert.equal(first, second);
   assert.equal(await verifyInstallation(first, bundle), true);
+  assert.equal(await fs.readFile(join(first, 'LICENSE'), 'utf8'), await fs.readFile(new URL('../LICENSE', import.meta.url), 'utf8'));
+  assert.equal(JSON.parse(await fs.readFile(join(first, 'package.json'), 'utf8')).license, 'MIT');
   assert.equal((await fs.readdir(parent)).length, 1, 'staging directories were cleaned');
   assert.equal(await installBundle(parent, bundle), first);
+  await fs.writeFile(join(first, 'LICENSE'), 'changed license');
+  assert.equal(await verifyInstallation(first, bundle), false, 'license is covered by runtime integrity verification');
 });
 
 test('bundled CLI runs real first-use configure/status with no source checkout or personal data', async t => {

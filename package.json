@@ -1,9 +1,18 @@
 {
   "name": "easy-greatlakes",
-  "version": "0.1.0",
+  "version": "0.6.5",
   "private": true,
   "type": "module",
-  "description": "Great Lakes remote development CLI prototype",
+  "license": "MIT",
+  "description": "Manage Great Lakes Slurm allocations and prepare SSH connections for remote development.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jayceon-3/easy-greatlakes.git"
+  },
+  "homepage": "https://github.com/Jayceon-3/easy-greatlakes#readme",
+  "bugs": {
+    "url": "https://github.com/Jayceon-3/easy-greatlakes/issues"
+  },
   "bin": {
     "gl-dev": "bin/gl-dev.js"
   },
@@ -14,5 +23,14 @@
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "files": [
+    "bin/gl-dev.js",
+    "src/*.js",
+    "gl-dev.config.example.json",
+    "README.md",
+    "CHANGELOG.md",
+    "docs/known-limitations.md",
+    "LICENSE"
+  ]
 }

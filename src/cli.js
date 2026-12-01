@@ -10,10 +10,14 @@ import { readProjectPath, openProject } from './open.js';
 import { loadConfiguration, resolveConnectConfig, resolveProjectPath, inspectConfiguration } from './config.js';
 import { configure } from './configure.js';
 import { stdin } from 'node:process';
+import { readFileSync } from 'node:fs';
+
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const HELP = `Great Lakes development tool (run in local WSL, Node.js >= 20)
 
 Usage:
+  gl-dev --version
   gl-dev connect [--config gl-dev.config.json] [--no-wait] [--json] [--skip-ssh-update] [--prepare-ssh]
                  [--poll-interval 30] [--wait-timeout 1800] [--state-dir PATH]
                  [--account ACCOUNT] [--partition PARTITION] [--gpus N] [--cpus N]
@@ -75,6 +79,7 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
       tokens: true,
       allowPositionals: true,
       options: {
+        version: { type: 'boolean', default: false },
         config: { type: 'string' },
         'login-user': { type: 'string' },
         show: { type: 'boolean', default: false },
@@ -108,6 +113,11 @@ export function main(argv, { query = queryStatus, managedQuery = queryManagedSta
         'ssh-config': { type: 'string' },
       },
     }));
+    if (values.version) {
+      if (positionals.length || tokens.some(token => token.kind === 'option' && token.name !== 'version')) throw new Error('--version must be used on its own.');
+      out(VERSION);
+      return 0;
+    }
     if (values.help || argv.length === 0) {
       out(HELP);
       return 0;

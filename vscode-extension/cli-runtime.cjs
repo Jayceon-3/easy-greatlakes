@@ -13,12 +13,12 @@ async function loadBundle(directory = path.join(__dirname, 'cli-bundle')) {
       hash(JSON.stringify(manifest.files)) !== manifest.digest) throw new Error('Bundled CLI version or manifest is invalid. Reinstall this extension.');
   const contents = {};
   for (const [name, digest] of Object.entries(manifest.files)) {
-    if (!/^(?:package\.json|bin\/gl-dev\.js|src\/[a-z-]+\.js)$/.test(name)) throw new Error('Invalid bundled CLI filename.');
+    if (!/^(?:LICENSE|package\.json|bin\/gl-dev\.js|src\/[a-z-]+\.js)$/.test(name)) throw new Error('Invalid bundled CLI filename.');
     const bytes = await fs.readFile(path.join(directory, name));
     if (hash(bytes) !== digest) throw new Error(`Bundled CLI is damaged (${name}). Reinstall this extension.`);
     contents[name] = bytes;
   }
-  if (!contents['bin/gl-dev.js'] || !contents['package.json']) throw new Error('Bundled CLI entrypoint is missing.');
+  if (!contents['bin/gl-dev.js'] || !contents['package.json'] || !contents.LICENSE) throw new Error('Bundled CLI entrypoint or license is missing.');
   return { manifest, contents };
 }
 

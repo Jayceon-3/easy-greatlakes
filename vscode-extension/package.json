@@ -1,10 +1,19 @@
 {
   "name": "easy-greatlakes",
-  "displayName": "Great Lakes (Local Prototype)",
-  "description": "Prepare a Great Lakes allocation through WSL and open its project with Remote SSH.",
+  "displayName": "Easy Great Lakes",
+  "description": "Set up Great Lakes SSH access, manage Slurm allocations, and open projects with VS Code Remote SSH through WSL.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jayceon-3/easy-greatlakes.git",
+    "directory": "vscode-extension"
+  },
+  "homepage": "https://github.com/Jayceon-3/easy-greatlakes#readme",
+  "bugs": {
+    "url": "https://github.com/Jayceon-3/easy-greatlakes/issues"
+  },
   "publisher": "easy-greatlakes-local",
   "version": "0.6.5",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
   },
