@@ -6,6 +6,7 @@ const { promisify } = require('node:util');
 const { validateProjectPath } = require('./open-project.cjs');
 const { resolveEnvironment } = require('./environment.cjs');
 const { ensureRuntime } = require('./cli-runtime.cjs');
+const { reviewSetup } = require('./setup-preview.cjs');
 
 const BEGIN = '# BEGIN EASY GREATLAKES CONNECTION';
 const END = '# END EASY GREATLAKES CONNECTION';
@@ -22,24 +23,32 @@ function validateEffective(login, compute, user) {
     if (!['auto', 'true', 'yes'].includes(entry.controlmaster) || !entry.controlpath || entry.controlpath === 'none' || ['no', '0', undefined].includes(entry.controlpersist)) throw new Error('Both SSH aliases require ControlMaster auto, a ControlPath and positive ControlPersist.');
   }
 }
-function hasGreatLakesAliases(text) {
-  return (text ?? '').split(/\r?\n/).some(line => {
+function greatLakesAliases(text, { includeShared = false } = {}) {
+  const aliases = new Set();
+  for (const line of (text ?? '').split(/\r?\n/)) {
     const match = line.match(/^\s*Host(?:\s*=\s*|\s+)(.*)$/i);
-    if (!match) return false;
-    return (match[1].replace(/#.*$/, '').match(/"[^"]*"|\S+/g) ?? [])
-      .some(value => /^(gl-login|gl-compute)$/i.test(value.replace(/^"|"$/g, '')));
-  });
+    if (!match) continue;
+    const tokens = match[1].replace(/#.*$/, '').match(/"[^"]*"|\S+/g) ?? [];
+    if (!includeShared && tokens.length !== 1) continue;
+    for (const token of tokens) {
+      const value = token.replace(/^"|"$/g, '').toLowerCase();
+      if (/^(gl-login|gl-compute)$/.test(value)) aliases.add(value);
+    }
+  }
+  return aliases;
 }
-function generatedConfig(original, user) {
+function hasGreatLakesAliases(text) { return greatLakesAliases(text, { includeShared: true }).size > 0; }
+function generatedConfig(original, user, aliases = greatLakesAliases(original)) {
   if (!validUser(user)) throw new Error('Enter a valid Great Lakes login username.');
   const text = original ?? '';
-  if (hasGreatLakesAliases(text) || text.includes(BEGIN) || text.includes(END)) {
-    throw new Error('Great Lakes SSH entries already exist. Import the existing configuration to keep them.');
-  }
+  if (aliases.size === 2) throw new Error('Great Lakes SSH entries already exist. Import the existing configuration to keep them.');
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
-  const shared = `    User ${user}\n    ControlMaster auto\n    ControlPath ~/.ssh/cm-%C\n    ControlPersist 30m\n    ServerAliveInterval 15\n    ServerAliveCountMax 2\n`;
-  const block = `${BEGIN}\nHost gl-login\n    HostName greatlakes.arc-ts.umich.edu\n${shared}Host gl-compute\n    HostName unallocated.invalid\n    ProxyJump gl-login\n${shared}${END}\n`;
-  // Keep every original byte, including comments, host blocks and line endings.
+  const login = aliases.has('gl-login') ? '' : `Host gl-login\n    HostName greatlakes.arc-ts.umich.edu\n    User ${user}\n`;
+  const compute = aliases.has('gl-compute') ? '' : `Host gl-compute\n    HostName unallocated.invalid\n    ProxyJump gl-login\n    User ${user}\n`;
+  // A shared defaults block supplies missing reuse settings without replacing
+  // existing login identity, node, key paths, or any earlier SSH directives.
+  const shared = `Host gl-login gl-compute\n    User ${user}\n    ControlMaster auto\n    ControlPath ~/.ssh/cm-%C\n    ControlPersist 30m\n    ServerAliveInterval 15\n    ServerAliveCountMax 2\n`;
+  const block = `${BEGIN}\n${login}${compute}${shared}${END}\n`;
   const separator = text ? (text.endsWith('\n') ? newline : newline + newline) : '';
   return text + separator + block.replaceAll('\n', newline);
 }
@@ -89,7 +98,7 @@ async function writeChanged(file, files = fs, paths = path.win32) {
   }
 }
 
-function createConnectionSetup(vscode, output, { storagePath, files = fs, execute = promisify(execFile), runtime = ensureRuntime, resolve = resolveEnvironment, bridge, paths = path.win32 } = {}) {
+function createConnectionSetup(vscode, output, { storagePath, files = fs, execute = promisify(execFile), runtime = ensureRuntime, resolve = resolveEnvironment, bridge, paths = path.win32, review = reviewSetup } = {}) {
   const share = (settings, linux) => `\\\\wsl.localhost\\${settings.get('wslDistribution')}${linux.replaceAll('/', '\\')}`;
   const connectionId = settings => digest(JSON.stringify([settings.get('wslDistribution'), settings.get('wslUser')])).slice(0, 20);
   const directory = settings => paths.join(storagePath, 'connections', connectionId(settings));
@@ -131,13 +140,14 @@ function createConnectionSetup(vscode, output, { storagePath, files = fs, execut
       { label: 'Generate Great Lakes SSH configuration', mode: 'generate', description: 'Append Great Lakes entries to your SSH configuration' },
     ], { title: 'Great Lakes — SSH connection setup', ignoreFocusOut: true });
     if (!choice || signal?.aborted) return cancelled();
+    const aliases = greatLakesAliases(original);
     if (choice.mode === 'generate' && original) {
-      let existing = hasGreatLakesAliases(original) || original.includes(BEGIN) || original.includes(END);
-      if (!existing && /^\s*Include(?:\s*=\s*|\s+)/im.test(original)) {
+      if (/^\s*Include(?:\s*=\s*|\s+)/im.test(original)) {
         const [login, compute] = await effective(settings, sshPath);
-        existing = login.hostname !== 'gl-login' || compute.hostname !== 'gl-compute' || Boolean(compute.proxyjump && compute.proxyjump !== 'none');
+        if (login.hostname && login.hostname !== 'gl-login') aliases.add('gl-login');
+        if ((compute.hostname && compute.hostname !== 'gl-compute') || (compute.proxyjump && compute.proxyjump !== 'none')) aliases.add('gl-compute');
       }
-      if (existing) {
+      if (aliases.size === 2) {
         choice = await vscode.window.showQuickPick([
           { label: 'Import existing SSH configuration', mode: 'import', description: 'Keep the existing Great Lakes entries' },
           { label: 'Cancel', mode: 'cancel' },
@@ -157,10 +167,13 @@ function createConnectionSetup(vscode, output, { storagePath, files = fs, execut
       // The CLI updater needs one dedicated compute block in the primary file.
       if ((text.match(/^\s*Host\s+(?:"gl-compute"|gl-compute)\s*(?:#.*)?$/gim) ?? []).length !== 1) throw new Error('Import requires exactly one dedicated Host gl-compute block in this file. Choose a file with a dedicated gl-compute entry, or split the shared entry before importing.');
     }
+    if (choice.mode === 'generate' && aliases.has('gl-login')) {
+      suggestedUser = (await effective(settings, sshPath))[0].user ?? '';
+    }
     const user = await vscode.window.showInputBox({ title: 'Great Lakes SSH login username', value: suggestedUser, prompt: 'Enter your Great Lakes username.', ignoreFocusOut: true, validateInput: value => validUser(value) ? undefined : 'Enter your Great Lakes username.' });
     if (user === undefined || signal?.aborted) return cancelled();
     if (!validUser(user)) throw new Error('Invalid Great Lakes username.');
-    if (choice.mode === 'generate') text = generatedConfig(original, user);
+    if (choice.mode === 'generate') text = generatedConfig(original, user, aliases);
     const scripts = wrapperScripts(settings, sshPath);
     const wrapper = paths.join(directory(settings), 'wsl-ssh.bat');
     if (/["%!^&|<>\r\n]/.test(wrapper)) throw new Error('Plugin storage path cannot be safely used as an SSH wrapper path.');
@@ -174,10 +187,8 @@ function createConnectionSetup(vscode, output, { storagePath, files = fs, execut
       { path: share(settings, scripts.helper), before: await readFile(share(settings, scripts.helper), files), after: scripts.shell },
       { path: wrapper, before: await readFile(wrapper, files), after: scripts.windows },
     ] };
-    const document = await vscode.workspace.openTextDocument({ content: preview(plan), language: 'plaintext' });
-    await vscode.window.showTextDocument(document, { preview: true });
-    const approved = await vscode.window.showWarningMessage('Review the setup preview. Apply when you are ready.', { modal: false }, 'Apply and Test Login', 'Cancel');
-    if (approved !== 'Apply and Test Login' || signal?.aborted) return cancelled();
+    const approved = await review(vscode, preview(plan), { signal });
+    if (!approved || signal?.aborted) return cancelled();
     // Validate in the same directory so relative Include paths keep their meaning.
     await files.mkdir(paths.dirname(plan.files[0].path), { recursive: true, mode: 0o700 });
     const temporaryLinux = `${sshPath}.setup-${randomUUID()}`;
@@ -186,7 +197,7 @@ function createConnectionSetup(vscode, output, { storagePath, files = fs, execut
     try {
       const values = await effective(settings, temporaryLinux);
       validateEffective(...values, user);
-      if (choice.mode === 'generate' && values[1].hostname !== 'unallocated.invalid') throw new Error('An earlier SSH directive overrides the appended compute entry. Import or adjust the existing configuration before retrying.');
+      if (choice.mode === 'generate' && !aliases.has('gl-compute') && values[1].hostname !== 'unallocated.invalid') throw new Error('An earlier SSH directive overrides the appended compute entry. Import or adjust the existing configuration before retrying.');
     }
     finally { await files.rm(temporaryPath, { force: true }); }
     if (signal?.aborted) return cancelled();
@@ -246,4 +257,4 @@ function createConnectionSetup(vscode, output, { storagePath, files = fs, execut
   }
   return { inspect, configure, selectDistribution, backupEnvironment };
 }
-module.exports = { createConnectionSetup, generatedConfig, hasGreatLakesAliases, wrapperScripts, validateEffective, parseEffective, preview, writeChanged };
+module.exports = { createConnectionSetup, generatedConfig, greatLakesAliases, hasGreatLakesAliases, wrapperScripts, validateEffective, parseEffective, preview, writeChanged };

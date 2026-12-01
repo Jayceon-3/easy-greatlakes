@@ -45,6 +45,10 @@ async function fixture(t, { mode = 'generate', approve = true, onConfirm, loginE
   const setup = createConnectionSetup(vscode, { appendLine: line => calls.logs.push(line) }, {
     storagePath: join(root, 'plugin'), files: mapped, paths: { join: posix.join, dirname: value => value.startsWith('\\\\') ? win32.dirname(value) : posix.dirname(value) },
     resolve: async value => value, runtime: async value => value,
+    review: async (_vscode, text) => {
+      calls.documents.push(text);
+      return await vscode.window.showWarningMessage() === 'Apply and Test Login';
+    },
     execute: async (_file, args) => {
       if (args.includes('--list')) return { stdout: Buffer.from('Test\r\nDebian\r\n', 'utf16le') };
       if (_file === 'cmd.exe') {
@@ -86,7 +90,7 @@ test('generated config appends entries, preserves existing bytes and passes real
   validateEffective(...effective, user);
   assert.equal(effective[1].hostname, 'unallocated.invalid');
   assert.throws(() => generatedConfig(before, 'user;bad'), /username/);
-  assert.throws(() => generatedConfig('Host gl-login\n User olduser\n', user), /already exist/);
+  assert.throws(() => generatedConfig('Host gl-login\n User olduser\nHost gl-compute\n HostName gl1510\n', user), /already exist/);
 });
 
 test('full setup previews exact changes, backs up files/settings, tests login and records readiness', async t => {
@@ -97,7 +101,6 @@ test('full setup previews exact changes, backs up files/settings, tests login an
   const result = await f.setup.configure(f.settings);
   assert.equal(result.ready, true);
   assert.equal(f.calls.documents.length, 1);
-  assert.equal(f.calls.confirmations[0][1].modal, false);
   assert.deepEqual(f.calls.inputs.map(value => value.title), ['Great Lakes SSH login username']);
   assert.ok((await files.readFile(f.primary, 'utf8')).startsWith(original));
   assert.ok(f.calls.documents[0].includes('+++ AFTER'));
@@ -183,7 +186,6 @@ test('preview permits reviewing the editor before choosing Apply or Cancel', asy
   const pending = f.setup.configure(f.settings);
   await f.confirmationStarted;
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.calls.confirmations[0][1].modal, false);
   assert.equal(f.calls.documents.length, 1);
   assert.equal(existsSync(f.primary), false);
   assert.equal(f.calls.updates.length, 0);
@@ -203,7 +205,7 @@ test('generating when aliases exist offers import and preserves the existing nod
 
 test('cancelling the existing-alias choice never changes configuration or asks for a key', async t => {
   const f = await fixture(t, { existingChoice: 'cancel' });
-  const original = 'Host gl-login gl-compute\n User remoteuser\n';
+  const original = generatedConfig('', user);
   await files.mkdir(posix.dirname(f.primary), { recursive: true }); await files.writeFile(f.primary, original);
   assert.equal((await f.setup.configure(f.settings)).cancelled, true);
   assert.equal(await files.readFile(f.primary, 'utf8'), original);
@@ -218,6 +220,51 @@ test('append preserves CRLF and missing final newline, and detects grouped/quote
   assert.ok(generatedConfig('Host github.com\r\n User git\r\n', user).includes('\r\nHost gl-login\r\n'));
   for (const text of ['Host gl-login gl-compute\n', 'Host "gl-compute" # comment\n', 'Host=gl-login\n']) {
     assert.equal(hasGreatLakesAliases(text), true);
-    assert.throws(() => generatedConfig(text, user), /already exist/);
+    assert.ok(generatedConfig(text, user).startsWith(text));
   }
+});
+
+test('generate completes a remaining login entry without forcing an impossible import', async t => {
+  const f = await fixture(t);
+  const original = 'Host github.com\n User git\nHost gl-login\n HostName greatlakes.arc-ts.umich.edu\n User remoteuser\n';
+  await files.mkdir(posix.dirname(f.primary), { recursive: true }); await files.writeFile(f.primary, original);
+  assert.equal((await f.setup.configure(f.settings)).ready, true);
+  const updated = await files.readFile(f.primary, 'utf8');
+  assert.ok(updated.startsWith(original));
+  assert.equal((updated.match(/^Host gl-login$/gm) ?? []).length, 1);
+  assert.equal((updated.match(/^Host gl-compute$/gm) ?? []).length, 1);
+  assert.ok(!f.calls.pickers.some(value => value.title.includes('entries already exist')));
+});
+
+test('partial configurations and leftover marker comments work with real offline SSH evaluation', t => {
+  const root = mkdtempSync(join(tmpdir(), 'gl-partial-ssh-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const originals = [
+    '# BEGIN EASY GREATLAKES CONNECTION\n# END EASY GREATLAKES CONNECTION\n',
+    'Host gl-login gl-compute\n ControlMaster auto\n ControlPath ~/.ssh/cm-%C\n ControlPersist 30m\n',
+    'Host gl-login\n HostName greatlakes.arc-ts.umich.edu\n User remoteuser\n',
+    'Host gl-compute\n HostName gl1510\n User remoteuser\n ProxyJump gl-login\n',
+  ];
+  for (const original of originals) {
+    const candidate = join(root, 'config');
+    const updated = generatedConfig(original, user);
+    writeFileSync(candidate, updated);
+    assert.ok(updated.startsWith(original));
+    const values = ['gl-login', 'gl-compute'].map(host => {
+      const result = spawnSync('/usr/bin/ssh', ['-G', '-T', '-F', candidate, host], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+      assert.equal(result.status, 0);
+      return parseEffective(result.stdout);
+    });
+    validateEffective(...values, user);
+    assert.equal(values[1].hostname, original.includes('gl1510') ? 'gl1510' : 'unallocated.invalid');
+  }
+});
+
+test('a leftover shared reuse block does not force import when dedicated entries were deleted', async t => {
+  const f = await fixture(t);
+  const original = 'Host github.com\n User git\nHost gl-login gl-compute\n ControlMaster auto\n ControlPath ~/.ssh/cm-%C\n ControlPersist 30m\n';
+  await files.mkdir(posix.dirname(f.primary), { recursive: true }); await files.writeFile(f.primary, original);
+  assert.equal((await f.setup.configure(f.settings)).ready, true);
+  assert.ok((await files.readFile(f.primary, 'utf8')).startsWith(original));
+  assert.ok(!f.calls.pickers.some(value => value.title.includes('entries already exist')));
 });
