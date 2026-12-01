@@ -29,7 +29,7 @@ Great Lakes 登录节点：gl-login
 
 ## VS Code extension
 
-Install `vscode-extension/easy-greatlakes-0.6.3.vsix` locally in Windows VS Code via **Extensions → … → Install from VSIX…**. It can be used from a WSL workspace window, while its UI-side code runs locally. Run **Great Lakes: Configure** to review your WSL environment and save shared CLI/extension defaults.
+Install `vscode-extension/easy-greatlakes-0.6.5.vsix` locally in Windows VS Code via **Extensions → … → Install from VSIX…**. It can be used from a WSL workspace window, while its UI-side code runs locally. Run **Great Lakes: Configure** to review your WSL environment and save shared CLI/extension defaults.
 
 - **Great Lakes: Show Job Status** manually queries the managed allocation and displays job, node, timing and saved resources. Click the GL status bar item to refresh and view details.
 - **Great Lakes: Release Resources** queries the managed job, confirms its JobID/node, then runs `stop --job-id` in WSL and reports release status.
@@ -424,7 +424,7 @@ Developer packaging from `vscode-extension/` uses the existing vsce package comm
 
 Manual acceptance: install the new VSIX, leave/remove the obsolete checkout setting, and run Configure then Show Job Status from a normal Windows window with no repository folder open. Confirm the output points to `.local/share/easy-greatlakes/cli/0.5.0-...`. Test an empty isolated data directory for first-use setup, then return to the normal profile to verify existing config and managed state. Finally connect and release a test allocation. Real Windows/WSL behavior remains a manual check; automated tests run the installed CLI from temporary directories without a checkout.
 
-## First-install connection wizard (0.6.3)
+## First-install connection wizard (0.6.5)
 
 Configure now covers the complete connection setup in addition to resource defaults. No setup writes run on extension startup. Existing users perform a one-time import/verification of their connection setup; saved resource defaults alone no longer count as a verified connection. The six commands remain unchanged.
 
@@ -432,7 +432,7 @@ Configure now covers the complete connection setup in addition to resource defau
 2. Fill your Slurm account, resources and remote project directory in the defaults editor. The account is an allocation/billing account, not an SSH username. The **Set up SSH and Remote SSH / Test Login** entry can also run connection setup directly.
 3. When saving an uninitialized environment, choose **Import existing SSH configuration** or **Generate Great Lakes SSH configuration**. Import reads an absolute WSL config file, requires dedicated `gl-login`/`gl-compute` aliases and verifies the selected username, endpoint, ProxyJump and connection reuse. For Include/shared-only layouts, choose the file containing a dedicated compute entry or adjust the layout before importing. Symlink configuration targets are refused by the setup writer.
 4. Enter the **Great Lakes SSH username**. The wizard uses your normal SSH/password/Okta login flow and does not ask for a private-key path.
-5. Read the opened change preview. It shows before/after SSH config, helper script, Windows wrapper and Remote SSH settings. Generate preserves the original file byte-for-byte and appends the new Great Lakes block at the end. If aliases already exist, it offers Import or Cancel instead of replacing or duplicating them. New compute entries start at `unallocated.invalid` until Connect assigns a node. A non-modal notification offers **Apply and Test Login** and **Cancel**, so the preview editor remains scrollable while you review. No target files/settings change until Apply is chosen.
+5. Read the opened change preview. It shows before/after SSH config, helper script, Windows wrapper and Remote SSH settings. Generate preserves the original file byte-for-byte and appends the new Great Lakes block at the end. If both dedicated aliases already exist, it offers Import or Cancel. If only one exists, Generate appends the missing alias and shared defaults while preserving the existing entry and node. Leftover shared reuse blocks and marker comments do not force Import. New compute entries start at `unallocated.invalid` until Connect assigns a node. The preview page has fixed **Apply and Test Login** and **Cancel** buttons above a scrollable change view. The controls remain available while you review or switch tabs. No target files/settings change until Apply is chosen.
 6. After confirmation, the wizard validates the candidate with offline `ssh -G`, backs up existing changed files and previous Profile settings, and saves the changes. It checks the Windows wrapper via `cmd.exe` and offline `ssh -G`, then opens **Great Lakes Login Test**. Complete host-key confirmation, password and Okta there. Host verification remains enabled. The command runs only `id -un` and requires the selected Great Lakes username; it does not query Slurm or allocate resources.
 7. Once login succeeds, setup readiness is recorded and resource defaults are saved. Connect can then continue to resource selection/confirmation and allocation. Closing or declining a preview sends no login or allocation request. If authentication fails after applying changes, those changes remain saved with backups; setup is not marked ready. Rerun Configure after fixing VPN/authentication.
 
@@ -447,3 +447,11 @@ Validation covers generated/imported configurations, real local `ssh -G` evaluat
 ### SSH preview updates in 0.6.3
 
 The optional private-key step has been removed. The change preview uses a non-modal notification, so you can scroll and inspect the document before clicking Apply. Generate now appends new aliases after the original config, keeping all existing bytes, comments and line endings. Existing Great Lakes aliases (including grouped entries or detected Include-based aliases) lead to Import/Cancel. Importing the current config keeps its current node. Earlier wildcard/global SSH settings can take precedence over appended values; offline validation rejects incompatible effective settings instead of rewriting earlier content.
+
+### Partial SSH configuration recovery in 0.6.4
+
+Generate now distinguishes dedicated aliases from shared defaults. A remaining gl-login or gl-compute entry no longer forces Import, which would reject a missing compute entry. Generation appends only the missing dedicated alias plus shared reuse defaults. Existing identity, node, key settings, comments and bytes remain intact; incompatible earlier settings are still caught by offline validation. Leftover `Host gl-login gl-compute` control settings or managed-marker comments alone are not treated as a complete setup. Complete existing configurations continue to use Import. Regression tests evaluate partial and leftover configurations with real local `ssh -G` without logging in.
+
+### Persistent setup review in 0.6.5
+
+The temporary notification has been replaced with a dedicated preview tab. Apply/Cancel controls stay at the top while the full changes scroll below. Switching tabs or moving focus preserves the pending review; no timeout dismisses it. Only explicit Apply starts the save/login sequence. Cancel, closing the tab, or Stop Waiting cancels the review. Preview content is rendered as escaped, read-only text in a webview with a restrictive content security policy.
