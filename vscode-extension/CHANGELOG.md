@@ -2,9 +2,9 @@
 
 The VS Code extension and standalone CLI share the same version.
 
-## 0.6.5 — Unreleased
+## 0.6.5 — 2026-11-30
 
-Initial public release preparation.
+Initial public release.
 
 ### Added
 
