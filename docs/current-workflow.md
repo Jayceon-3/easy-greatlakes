@@ -1,8 +1,13 @@
-# Current Workflow and Configuration Inventory
+# Archived: Early Workflow and Configuration Inventory
 
-Status: Core SSH settings, SSH configuration, and the sbatch script have been supplied. There is enough information to start the status query prototype. Remaining fields can be completed when needed for later features.
+> **Archived — historical reference only.** This document describes the manual workflow or early prototype; its setup steps, feature descriptions and validation status do not describe the current release.
+> Start with the [current README](../README.md) for installation and usage, and the [current known limitations](known-limitations.md) for supported behavior.
 
-Instructions: Replace `TODO` with actual values. Examples are not confirmed settings; record verification results for key steps. Do not paste passwords, Okta codes, private keys, or access tokens. Record only key paths. Check logs for sensitive information before sharing.
+Examples use placeholders: `YOUR_GL_USER` is your Great Lakes login, `YOUR_WSL_USER` is your local WSL user, and `YOUR_ACCOUNT` is your Slurm account. Replace `YOUR_COMPUTE_NODE` and `YOUR_JOB_ID` with values from your own allocation. Keep personal settings in your user configuration, outside this tracked document.
+
+Historical status: Core SSH settings, SSH configuration, and an sbatch script had been supplied during the initial prototype. The unfinished fields and checklists below record that stage, not current release readiness.
+
+Historical template: `TODO` marks inputs that were still open during development. The examples below have been anonymized; do not fill this tracked file with personal settings or credentials.
 
 References: [Manual guide](../GreatLakes_VSCode_WSL_Guide.md) · [Extension plan](../GreatLakes_VSCode_Plugin_Plan.md)
 
@@ -34,20 +39,20 @@ Verify default resources against the actual account and partition permissions. `
 
 ### SSH-related VS Code settings
 
-Paste the settings currently working, including `remote.SSH.path`, `remote.SSH.configFile`, and any other configured SSH settings. Mark absent settings as “Not configured”; do not add settings just to complete this document.
+The prototype inventory recorded `remote.SSH.path`, `remote.SSH.configFile`, and other SSH settings. The anonymized fragment below illustrates that historical setup; use the current Configure wizard for a new installation.
 
 ```jsonc
-// Current SSH-related settings from settings.json
+// Historical settings shape; replace placeholders before using any example
 
-  "remote.SSH.path": "C:\\Users\\11145\\.ssh\\wsl-ssh.bat",
-  "remote.SSH.configFile": "\\\\wsl.localhost\\Ubuntu-22.04\\home\\jason\\.ssh\\config",
+  "remote.SSH.path": "C:\\Users\\YOUR_WINDOWS_USER\\.ssh\\wsl-ssh.bat",
+  "remote.SSH.configFile": "\\\\wsl.localhost\\YOUR_DISTRO\\home\\YOUR_WSL_USER\\.ssh\\config",
   "remote.SSH.useLocalServer": false,
   "remote.SSH.showLoginTerminal": true,
 ```
 
 ### Windows → WSL SSH wrapper
 
-Preserve the actual argument forwarding and quoting so the prototype can reproduce the behavior.
+The original inventory still needed the wrapper's argument forwarding and quoting details. The current setup wizard generates its own wrapper.
 
 ```text
 TODO: Full wrapper script contents, excluding credentials
@@ -57,9 +62,9 @@ TODO: Full wrapper script contents, excluding credentials
 
 | Field | Actual value |
 | --- | --- |
-| WSL distribution name (Windows `wsl -l -v`) | TODO; the guide records Ubuntu-22.04, to be confirmed |
-| WSL username | TODO |
-| Absolute WSL home path | TODO |
+| WSL distribution name (Windows `wsl -l -v`) | YOUR_DISTRO; choose an installed distribution |
+| WSL username | YOUR_WSL_USER |
+| Absolute WSL home path | /home/YOUR_WSL_USER; confirm the actual home directory |
 | SSH executable (WSL `command -v ssh`) | TODO |
 | SSH version (WSL `ssh -V`) | TODO |
 | Absolute path of the SSH config actually read | TODO; the guide uses WSL `~/.ssh/config` |
@@ -67,19 +72,19 @@ TODO: Full wrapper script contents, excluding credentials
 | Whether ssh-agent is used and how keys are loaded | TODO |
 | ControlPath and ControlPersist | TODO |
 
-### Working SSH configuration fragment
+### Historical SSH configuration example
 
-Paste `gl-login`, `gl-compute`, and their shared settings and Include dependencies. A node name reflects one allocation and must not become a fixed setting.
+This example shows the aliases and shared settings used during the prototype. A node name reflects one allocation and must not become a fixed setting.
 
 ```sshconfig
-# Current local WSL configuration
+# Anonymized local WSL configuration example
 
 Host gl-login
     HostName greatlakes.arc-ts.umich.edu
-    User dingxuan
+    User YOUR_GL_USER
 Host gl-compute
-    HostName gl1504
-    User dingxuan
+    HostName YOUR_COMPUTE_NODE
+    User YOUR_GL_USER
     ProxyJump gl-login
 Host gl-login gl-compute
     ControlMaster auto
@@ -93,27 +98,25 @@ Host gl-login gl-compute
 | --- | --- |
 | Login alias | `gl-login`, to be confirmed |
 | Login endpoint | `greatlakes.arc-ts.umich.edu`, to be confirmed |
-| SSH username | `dingxuan`, to be confirmed |
-| Full Slurm account | `eecs442f26_class` (from the actual script below) |
+| SSH username | `YOUR_GL_USER`, to be confirmed |
+| Full Slurm account | `YOUR_ACCOUNT`; use an account you are authorized to use |
 | Partition | `spgpu`, permissions to be confirmed |
 | GPU request | `--gres=gpu:1`, confirm whether a specific model is required |
 | Nodes / tasks / CPUs | `--nodes=1 --ntasks=1 --cpus-per-task=4`, to be validated |
 | CPU memory / runtime | `--mem=24G --time=03:00:00` (confirmed default and actual script) |
-| Absolute remote project path | /home/dingxuan |
-| Absolute remote allocation script path | `/home/dingxuan/vscode_gpu.sh` (based on the login user's home and the command below) |
+| Absolute remote project path | /home/YOUR_GL_USER/YOUR_PROJECT |
+| Absolute remote allocation script path | `/home/YOUR_GL_USER/vscode_gpu.sh` (based on the login user's home and the command below) |
 | Working directory when submitting sbatch | TODO; affects relative log paths |
 | Job log path or naming pattern | TODO; the guide uses `slurm-%j.out` |
 
-### Verified allocation script
+### Historical allocation script example
 
-Paste the complete script actually used, preserving the `#SBATCH` parameters and `sleep infinity`.
+This anonymized example preserves the original resource request shape and `sleep infinity`. Replace the account and adjust resources before use.
 
 ```bash
-# Actual remote vscode_gpu.sh contents
-[dingxuan@gl-login1 ~]$ cat ~/vscode_gpu.sh
 #!/bin/bash
 #SBATCH --job-name=vscode-gpu
-#SBATCH --account=eecs442f26_class
+#SBATCH --account=YOUR_ACCOUNT
 #SBATCH --partition=spgpu
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
@@ -212,15 +215,15 @@ Goal: Query a specified JobID from local WSL through the existing `gl-login`, wi
 ### Development validation record (2026-11-17)
 
 - Implemented: run `node bin/gl-dev.js status <JobID>` from the repository root, with `--json`, `--host`, `--ssh-config`, and `--timeout` support.
-- Real cluster: `66280825` returned `RUNNING`, node `gl1504`, and time limit `3:00:00`, matching the state and node from a direct squeue query.
-- Old example JobID `66262642` returned `NOT_IN_QUEUE`; no specific end reason was inferred.
+- Historical running-job query: `YOUR_JOB_ID` returned `RUNNING`, node `YOUR_COMPUTE_NODE`, and time limit `3:00:00`, matching a direct squeue query. Identifiers have been replaced with placeholders.
+- A separate historical query returned `NOT_IN_QUEUE`; no specific end reason was inferred.
 - All 12 local automated tests passed, including error classification, empty queues, pending jobs, output parsing, and remote shell exit-code propagation.
 - These checks reused existing SSH authentication. Fresh Okta interaction, reopening terminals, real queueing, and disconnect recovery have not been verified, so the acceptance checklist remains pending confirmation.
-- JobIDs, nodes, and states above are historical verification records. Use live queries for current status.
+- These results describe early prototype validation. The original job and node identifiers have been removed; use live queries for your own allocation.
 
 ## 9. Open questions
 
-Items that do not block the `status` prototype: the wrapper script is still missing; `/home/dingxuan` is the supplied opening directory, and whether to use a nano-vllm subdirectory can be confirmed when implementing automatic project opening; the default runtime is confirmed as 3 hours. The supplied script is preserved as provided.
+At the prototype stage, the wrapper script and project directory still needed confirmation. `/home/YOUR_GL_USER/YOUR_PROJECT` illustrates a remote project path; the original personal path has been removed. The historical default runtime was 3 hours. These open questions do not describe the current setup wizard.
 
 - [ ] Complete the Windows SSH wrapper and VS Code settings.
 - [ ] Confirm the WSL distribution and actual SSH configuration path.
@@ -233,19 +236,19 @@ Items that do not block the `status` prototype: the wrapper script is still miss
 
 ## 10. Connect implementation
 
-`gl-dev connect` reads the repository's `gl-dev.config.json`, with confirmed defaults of 1 GPU, 4 CPUs, 24G CPU memory, and 3 hours. It uses sbatch with `--wrap='sleep infinity'`, tracks its own allocations, and recovers pending/running jobs from persisted state. It does not adopt manual jobs. When the allocation is ready, it now updates gl-compute HostName in the local SSH configuration. See [README](../README.md#preparing-an-allocation-with-connect) for usage, recovery, and release instructions.
+`gl-dev connect` reads the repository's `gl-dev.config.json`, with confirmed defaults of 1 GPU, 4 CPUs, 24G CPU memory, and 3 hours. It uses sbatch with `--wrap='sleep infinity'`, tracks its own allocations, and recovers pending/running jobs from persisted state. It does not adopt manual jobs. When the allocation is ready, it now updates gl-compute HostName in the local SSH configuration. See [README](../README.md#standalone-cli-installation) for usage, recovery, and release instructions.
 
 Local automated tests cover the connect lifecycle. Real submission, queue waiting, and Okta authentication require a manual end-to-end check; no new cluster resources were requested during development.
 
 ## 11. Stop implementation
 
-`gl-dev stop` checks the saved managed allocation against the current remote user's queue, then cancels exactly that JobID with name and owner filters. Optional `--job-id` must match the saved/recovered job. Cancellation is confirmed by polling; state is retained on failures or while release is pending. Connect and stop share a lock and cannot mutate the same managed allocation concurrently. See [README](../README.md#releasing-an-allocation-with-stop).
+`gl-dev stop` checks the saved managed allocation against the current remote user's queue, then cancels exactly that JobID with name and owner filters. Optional `--job-id` must match the saved/recovered job. Cancellation is confirmed by polling; state is retained on failures or while release is pending. Connect and stop share a lock and cannot mutate the same managed allocation concurrently. See [README](../README.md#configuration-and-job-lifecycle).
 
 The user has reported successful connect testing. Stop's local tests use simulated jobs; real cancellation has not been performed during development and remains to be verified with a disposable managed job.
 
 ## 12. gl-compute updates
 
-Connect now updates the existing dedicated Host gl-compute block after obtaining a RUNNING node. It validates a candidate with local SSH and creates a backup before atomic replacement. The default file is WSL ~/.ssh/config; --ssh-config selects an alternate file, and --skip-ssh-update retains allocation-only behavior. Pending jobs do not trigger updates. Tests use temporary files and do not change the real local SSH configuration. See [README](../README.md#automatic-gl-compute-configuration-updates).
+Connect now updates the existing dedicated Host gl-compute block after obtaining a RUNNING node. It validates a candidate with local SSH and creates a backup before atomic replacement. The default file is WSL ~/.ssh/config; --ssh-config selects an alternate file, and --skip-ssh-update retains allocation-only behavior. Pending jobs do not trigger updates. Tests use temporary files and do not change the real local SSH configuration. See [README](../README.md#vs-code-extension-installation).
 
 ## 13. Minimal local VS Code extension
 
@@ -257,7 +260,7 @@ Version 0.2.0 adds Great Lakes: Connect and Open Project. The local Windows UI e
 
 ## 15. Dead CLI lock recovery
 
-The reported legacy state lock contained PID 45567, which was no longer running. It was recovered locally after verification, without invoking SSH/Slurm, and saved job JSON was verified unchanged. Current state locking uses an OS flock guard, checks old PID markers, and recovers only confirmed dead owners. Tests include SIGKILL and competing recovery attempts. The 0.2.2 extension calls these updated repository sources directly; no VSIX update is required.
+A reported legacy state lock contained a PID whose process was no longer running. It was recovered locally after verification, without invoking SSH/Slurm, and saved job JSON was verified unchanged. State locking at that stage used an OS flock guard, checked old PID markers, and recovered only confirmed dead owners. Tests included SIGKILL and competing recovery attempts. The 0.2.2 extension called repository sources directly; that historical installation model does not apply to the current bundled CLI.
 
 ## 16. Compute authentication before opening Remote SSH
 

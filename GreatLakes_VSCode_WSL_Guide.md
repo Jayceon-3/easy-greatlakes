@@ -1,10 +1,15 @@
-# Connecting to Great Lakes with WSL and VS Code: Daily sbatch Workflow
+# Archived: Manual Great Lakes Connection Workflow
 
-Environment: Windows VS Code → SSH in WSL Ubuntu-22.04 → Great Lakes compute node.
+> **Archived — historical reference only.** This document describes the manual workflow or early prototype; its setup steps, feature descriptions and validation status do not describe the current release.
+> Start with the [current README](README.md) for installation and usage, and the [current known limitations](docs/known-limitations.md) for supported behavior.
+
+Examples use placeholders: `YOUR_GL_USER` is your Great Lakes login, `YOUR_WSL_USER` is your local WSL user, and `YOUR_ACCOUNT` is your Slurm account. Replace `YOUR_COMPUTE_NODE` and `YOUR_JOB_ID` with values from your own allocation. Keep personal settings in your user configuration, outside this tracked document.
+
+Historical environment: Windows VS Code → SSH in the selected WSL distribution → Great Lakes compute node.
 
 This guide builds on the working WSL SSH wrapper, VS Code settings, and SSH keys. It uses sbatch to request development resources. After successful submission, the submission terminal does not need to remain connected, and tmux is not required.
 
-The first extension version follows this guide's `sbatch + sleep infinity` approach without `salloc`, uses Okta authentication, and defaults to `24G` CPU memory. Record actual settings in the [current workflow and configuration inventory](docs/current-workflow.md). See the [extension plan](GreatLakes_VSCode_Plugin_Plan.md) for the development roadmap.
+This manual workflow uses `sbatch + sleep infinity` without `salloc`, Okta authentication, and `24G` CPU memory in its example. The [early configuration inventory](docs/current-workflow.md) and [original extension plan](GreatLakes_VSCode_Plugin_Plan.md) are also archived. Jobs submitted manually with this guide are not adopted by the current extension or CLI.
 
 ## 1. Initial setup: Create the allocation script
 
@@ -27,15 +32,15 @@ sacctmgr show assoc where user="$USER" \
   format=Cluster,Account%50,User,Partition,QOS%40
 ```
 
-Read the Account column. `--account` takes the resource account, not the SSH username `dingxuan`. The wider columns prevent account names from being truncated. Do not copy a potentially truncated account name from ordinary squeue output into the script.
+Read the Account column. `--account` takes the resource account, not the SSH username `YOUR_GL_USER`. The wider columns prevent account names from being truncated. Do not copy a potentially truncated account name from ordinary squeue output into the script.
 
 You can also check the account used by a previously successful job:
 
 ```bash
-sacct -j 66262642 --format=JobID,Account%50,Partition,State
+sacct -j YOUR_JOB_ID --format=JobID,Account%50,Partition,State
 ```
 
-This JobID is an example from the recorded session. Replace it with one of your own successful JobIDs in the future.
+Replace `YOUR_JOB_ID` with one of your own successful JobIDs.
 
 ### 1.3 Create the sbatch script
 
@@ -45,7 +50,7 @@ On the Great Lakes login node, run:
 nano ~/vscode_gpu.sh
 ```
 
-Paste the following, replacing `YOUR_ACCOUNT` with the full account name confirmed above. Adjust other resource parameters to your permissions and needs. This example uses the spgpu partition that has already worked successfully.
+Paste the following, replacing `YOUR_ACCOUNT` with the full account name confirmed above. Adjust the partition and other resource parameters to your permissions and needs; `spgpu` is illustrative.
 
 ```bash
 #!/bin/bash
@@ -107,7 +112,7 @@ sbatch ~/vscode_gpu.sh
 Successful submission returns something like:
 
 ```text
-Submitted batch job 66262642
+Submitted batch job YOUR_JOB_ID
 ```
 
 Record the JobID. Successful submission does not mean resources have been allocated yet. Continue checking status:
@@ -125,7 +130,7 @@ squeue -u "$USER" -o "%.18i %.14j %.10T %.10M %.10l %.20N"
 | TIME_LIMIT | Requested runtime limit |
 | NODELIST | Compute node for this allocation |
 
-The recorded successful session used JobID `66262642` and node `gl1527`. These are examples only. Use the actual squeue output each time; do not hardcode gl1525 or gl1527.
+`YOUR_JOB_ID` and `YOUR_COMPUTE_NODE` are placeholders. Read the actual JobID and NODELIST from your own squeue output each time.
 
 **After successful sbatch submission, you can close the submission SSH terminal. The job continues queueing or running.**
 
@@ -137,16 +142,16 @@ Open another local WSL terminal and run:
 nano ~/.ssh/config
 ```
 
-Find the existing `gl-compute` entry and change HostName to the allocated node, for example:
+Find the existing `gl-compute` entry and change HostName to the allocated node. Replace `YOUR_GL_USER` and `YOUR_COMPUTE_NODE` before using this example:
 
 ```sshconfig
 Host gl-login
     HostName greatlakes.arc-ts.umich.edu
-    User dingxuan
+    User YOUR_GL_USER
 
 Host gl-compute
-    HostName gl1527
-    User dingxuan
+    HostName YOUR_COMPUTE_NODE
+    User YOUR_GL_USER
     ProxyJump gl-login
 
 Host gl-login gl-compute
@@ -157,7 +162,7 @@ Host gl-login gl-compute
 
 Preserve existing working settings such as IdentityFile. Modify existing entries instead of adding duplicates.
 
-**Edit `~/.ssh/config` in local WSL, not the file of the same name on Great Lakes.** The SSH user remains dingxuan; do not replace it with the resource account.
+**Edit `~/.ssh/config` in local WSL, not the file of the same name on Great Lakes.** The SSH user remains YOUR_GL_USER; do not replace it with the resource account.
 
 ### 2.4 Clear the old connection and establish SSH connection reuse
 
@@ -184,7 +189,7 @@ ssh -O check gl-compute
 ssh gl-compute hostname
 ```
 
-The first command should display `Master running (pid=...)`. The second should return the allocated node, such as gl1527.
+The first command should display `Master running (pid=...)`. The second should return the allocated node you substituted for `YOUR_COMPUTE_NODE`.
 
 VS Code then reuses the authenticated connection through the previously configured Windows → WSL setup.
 
@@ -199,7 +204,7 @@ Remote-SSH: Connect to Host... → gl-compute
 After connecting, choose File → Open Folder and open the remote repository. If cloned into your home directory, it is typically:
 
 ```text
-/home/dingxuan/nano-vllm
+/home/YOUR_GL_USER/YOUR_PROJECT
 ```
 
 If stored under projects or elsewhere, use the path reported by remote `pwd`.
@@ -293,7 +298,7 @@ Closing VS Code, exiting SSH, or suspending the computer does not cancel this sb
 | --- | --- |
 | Invalid account or account/partition combination | Query the full account name and confirm account/partition permissions; avoid truncated names |
 | PD / PENDING in squeue | Wait; a compute node has not yet been allocated |
-| Unknown new hostname | Read NODELIST in squeue, such as gl1527 in the example |
+| Unknown new hostname | Read NODELIST in squeue and use that node for YOUR_COMPUTE_NODE |
 | VS Code still connects to the old node | Close the old remote window, check HostName in local WSL, and confirm `ssh gl-compute hostname` |
 | Connection stalls after password entry | First run `ssh -MNf gl-compute` in a separate WSL terminal to authenticate, then connect VS Code |
 | OTP authentication failed | Distinguish the login password from the Okta code and authenticate again |

@@ -1,7 +1,12 @@
-# Great Lakes Connection Automation Extension Plan
+# Archived: Original Great Lakes Extension Plan
+
+> **Archived — historical reference only.** This document describes the manual workflow or early prototype; its setup steps, feature descriptions and validation status do not describe the current release.
+> Start with the [current README](README.md) for installation and usage, and the [current known limitations](docs/known-limitations.md) for supported behavior.
+
+Examples use placeholders: `YOUR_GL_USER` is your Great Lakes login, `YOUR_WSL_USER` is your local WSL user, and `YOUR_ACCOUNT` is your Slurm account. Replace `YOUR_COMPUTE_NODE` and `YOUR_JOB_ID` with values from your own allocation. Keep personal settings in your user configuration, outside this tracked document.
 
 Date: 2026-11-17  
-Status: The `gl-dev status` CLI has queried the real cluster successfully. The user has verified the `gl-dev connect` allocation prototype. The `gl-dev stop` prototype is implemented with local automated tests; real cancellation remains to be verified. Connect now updates the existing gl-compute HostName with validation and backup. Dedicated extension-owned configuration fragments remain a future refinement. The local UI extension now includes a WSL bridge to the existing connect CLI (version 0.2.0), as well as the original Open command: it opens a configured gl-compute project in a new Remote SSH window. Command behavior has local API-mock tests; real Windows/WSL connection validation remains pending. The resource allocation approach for the first version is confirmed.
+Historical status: This plan records the initial prototype and version 0.2.0 bridge design. Its roadmap, proposed features, implementation choices and unchecked acceptance criteria are retained as design history, not as the current release specification. See the current README linked above for implemented behavior.
 
 ## 1. Project goal
 
@@ -26,7 +31,7 @@ The main problems are scattered steps, changing node addresses, confusion betwee
 ## 3. Intended user experience
 
 1. Run “Connect to Great Lakes GPU” in VS Code.
-2. Select a saved resource preset, defaulting to `nano-vllm: 1 GPU / 4 CPUs / 24G CPU memory / 3 hours`.
+2. Select a saved resource preset, illustrated by `YOUR_PROJECT: 1 GPU / 4 CPUs / 24G CPU memory / 3 hours`.
 3. The extension checks prerequisites and guides the user through login and Okta authentication when needed.
 4. Check for valid jobs managed by the extension, preferring compatible existing allocations.
 5. Submit a request if no allocation can be reused, and display queue status.
@@ -42,7 +47,7 @@ The first version covers only the environment already working manually:
 - Windows + WSL + VS Code.
 - The Great Lakes cluster.
 - Development on a single GPU node.
-- One nano-vllm project directory and a small number of resource presets.
+- One user-selected project directory and a small number of resource presets.
 - Continued use of SSH, Slurm, and VS Code Remote SSH.
 - Resource allocation and retention using `sbatch + sleep infinity`, without `salloc`.
 - Okta authentication and a default CPU memory request of `24G`, using `#SBATCH --mem=24G`.
